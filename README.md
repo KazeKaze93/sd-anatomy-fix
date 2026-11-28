@@ -1,0 +1,66 @@
+# Anatomy Fix (`sd-anatomy-fix`)
+
+ADetailer finds an area by itself and regenerates it. Anatomy Fix does the opposite: you mark the spot and say what should be there, and the model only blends it in.
+
+> **Status: design stage, nothing implemented yet.** This repository holds the plan. None of the approaches below has been tested. See [ROADMAP.md](ROADMAP.md).
+
+An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
+
+## The idea
+
+Image models get anatomy wrong in predictable ways, and regenerating the area usually gives a different mistake instead of a correct hand. Finding the problem is not the hard part, and neither is generation. The hard part is what to put inside the mask so that the model cannot get the count, the position and the symmetry wrong.
+
+So there are no detectors here (no YOLO, no MediaPipe). You outline the problem area and choose a tool. The tool draws a rough draft into the mask: five tapered fingers where you drew five strokes, an iris where you placed it, a copy of the good earring where the bad one is. Then the checkpoint you already have loaded runs an inpaint pass over the mask at moderate denoise and turns the draft into part of the picture.
+
+## What it fixes
+
+- Extra, fused or missing fingers and toes.
+- Extra or twisted limbs.
+- Mismatched eyes.
+- Crooked teeth and ears.
+- Paired details of clothing and gear that do not match: buttons, straps, earrings, epaulettes.
+
+## Pipeline
+
+1. **Mask.** You outline the area.
+2. **Draft.** The tool you picked draws it.
+3. **Model pass.** img2img inpaint over the mask with the loaded checkpoint.
+4. **Variants.** Several results per run; you pick the best.
+
+## Tools
+
+The interface is built from general tools with presets, not from modes "for fingers" or "for eyes". The same tool fixes different body parts. All tools below are planned; you choose which one to apply. The default tool is Bones.
+
+| Tool | Presets | What it does | Needs |
+|---|---|---|---|
+| **Bones** | finger; toe; two-segment limb with a joint; fan of five (hand, foot) | You draw bone strokes. The script draws tapered drafts along them in a color sampled nearby (skin or fabric), with the lighting of the surface, and with an outline for anime. The count and the positions come from your strokes. | Nothing |
+| **Erase** | small area; large area | Removes what should not be there. Small: fills with the surrounding surface. Large (an extra limb): a fill is not enough, so the erased place gets a model pass at high denoise. | Nothing |
+| **Split** | dividing line | For fused parts: draws a crease shadow along the line. | Nothing |
+| **Donor** | copy; mirror | Takes a good fragment from the same image (a finger, an eye, a button, an earring) and puts it in place of the bad one, matching size and tilt. Mirror is for front-facing eyes and paired details. | Nothing |
+| **Template** | eye | Drawn from points: two corners and the iris circle. Iris, pupil and highlight take their color from the healthy eye. A separate "gaze direction" handle shifts the irises of both eyes together. | Nothing |
+| **Guide** | depth; skeleton; outline | The same Bones and Template drafts, rendered as a guide image for ControlNet. | ControlNet |
+| **3D** | hand; foot; later a mannequin | A 3D model with ready poses and bendable joints is placed over the image; depth and outline are taken from it. | ControlNet, 3D in the editor |
+| **Variants** | tip count; symmetry | N results per run, sorted without neural networks. Tip count: skin inside the mask is found by color, the blob is skeletonized, and the number of end points is compared with the number of strokes. Symmetry: one eye is mirrored and compared with the other. This is a hint, not a judge. | Nothing |
+
+Planned interface behavior:
+
+- Live preview of the draft before the model runs.
+- One set of strokes shared by Bones and Guide; switching between them does not require redrawing.
+- Tools that need ControlNet are disabled when it is missing and say what to install.
+
+## Known limitations
+
+- **Mirror for eyes works front-facing only.** In three-quarter and profile views the far eye is narrower and smaller; use Template there.
+- **Limbs are the riskiest part.** The area is large, and a rough draft carries clothing folds and perspective poorly. Guide matters most here.
+- **Small areas (tens of pixels) fix poorly** with any approach.
+- **No guarantee.** This raises the odds of a good result. It is not a deterministic edit.
+
+## Hosts and stack
+
+- AUTOMATIC1111 / Forge / reForge (extension) and ComfyUI (node), one repository.
+- Core in Python with no dependency on the host: RGB uint8 in, RGB uint8 out. Only numpy, opencv and Pillow, which both hosts already ship.
+- Interface in React + TypeScript + Tailwind + shadcn/ui, served by the extension as a page in an iframe over the host page. No Gradio tab.
+
+## License
+
+[AGPL-3.0](LICENSE)
