@@ -1,11 +1,11 @@
 # Roadmap
 
-Nothing in this document has been tested yet. Stage 1 exists to test the main assumption before anything else is built.
+Stage 1 tested the main assumption on anime pictures: a rough draft along strokes keeps the finger count through an inpaint pass at 0.5, once the erased place gets a pass of its own. Realistic pictures are not tested yet.
 
 ## Stages
 
 - [x] **0. Repository skeleton.** README, roadmap, license.
-- [ ] **1. Bones prototype** (preset "finger"), no interface, on 2-3 images. It answers the main open question: how rough can the draft be for the model to turn it into a hand at denoise 0.4-0.5? The risk is higher on realism and lower on anime.
+- [x] **1. Bones prototype** (preset "finger"), no interface, on 2-3 images. It answers the main open question: how rough can the draft be for the model to turn it into a hand at denoise 0.4-0.5? The risk is higher on realism and lower on anime.
 - [ ] **2. Core for fingers and toes:** mask, Bones, Erase (small), Split, Donor (copy), model pass, Variants with tip count.
 - [ ] **3. Editor.**
 - [ ] **4. Eyes:** Donor (mirror), Template (eye), gaze direction, Variants by symmetry.
@@ -30,29 +30,29 @@ The number in brackets is the stage where the item is planned.
 
 Tapered drafts along the user's bone strokes, in a color sampled nearby (skin or fabric), with the lighting of the surface, with an outline for anime. No dependencies.
 
-- [ ] Finger (1, 2)
-- [ ] Toe (2)
+- [x] Finger (1, 2)
+- [x] Toe (2)
 - [ ] Two-segment limb with a joint (7)
-- [ ] Fan of five: hand, foot (2)
+- [x] Fan of five: hand, foot (2)
 
 ### Erase
 
 Removes what should not be there. No dependencies.
 
-- [ ] Small area: fill with the surrounding surface (2)
+- [x] Small area: fill with the surrounding surface (2)
 - [ ] Large area: model pass at high denoise over the erased place (7)
 
 ### Split
 
 Separates fused parts. No dependencies.
 
-- [ ] Dividing line: crease shadow along the line (2)
+- [x] Dividing line: crease shadow along the line (2)
 
 ### Donor
 
 A good fragment from the same image replaces the bad one, matched in size and tilt. No dependencies.
 
-- [ ] Copy (2)
+- [x] Copy (2)
 - [ ] Mirror: front-facing eyes and paired details (4, 5)
 
 ### Template
@@ -82,7 +82,7 @@ A 3D model with ready poses and bendable joints placed over the image; depth and
 
 N results per run, sorted without neural networks. A hint, not a judge. No dependencies.
 
-- [ ] Tip count: skin in the mask by color, skeleton of the blob, end points compared with the number of strokes (2)
+- [x] Tip count: skin in the mask by color, skeleton of the blob, end points compared with the number of strokes (2)
 - [ ] Symmetry: one eye mirrored and compared with the other (4)
 
 ## Interface

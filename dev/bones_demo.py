@@ -17,6 +17,7 @@ SPEC.json:
 Differential Diffusion pass.
 
 Writes draft.png (what goes to the model), mask.png (where the model may paint),
+erased.png (what was painted over: the background pass),
 overlay.png (the strokes over the source) and sheet.png (the three side by side).
 """
 import json
@@ -47,6 +48,7 @@ def main(image_path, spec_path, out_dir):
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
     Image.fromarray((strength * 255).round().astype(np.uint8)).save(os.path.join(out_dir, "strength.png"))
+    Image.fromarray(B.erased_area(rgb.shape, bones, mask).astype(np.uint8) * 255).save(os.path.join(out_dir, "erased.png"))
     Image.fromarray(drafted).save(os.path.join(out_dir, "draft.png"))
     Image.fromarray(area.astype(np.uint8) * 255).save(os.path.join(out_dir, "mask.png"))
     Image.fromarray(over).save(os.path.join(out_dir, "overlay.png"))

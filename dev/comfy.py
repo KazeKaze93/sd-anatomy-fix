@@ -15,6 +15,7 @@ import argparse
 import io
 import json
 import os
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -23,6 +24,10 @@ import uuid
 import cv2
 import numpy as np
 from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from anatomy_fix import passes  # noqa: E402
 
 URL = "http://127.0.0.1:8198"
 CKPT = "nyx_v2.fp16.safetensors"
@@ -91,35 +96,21 @@ def txt2img(prompt, negative, seed, width, height, steps=28, cfg=5.0):
     return run(graph)[0]
 
 
-def crop_box(mask, pad, side):
-    """The square around the mask with `pad` pixels to spare, as WebUI's only-masked takes it."""
-    ys, xs = np.nonzero(mask)
-    h, w = mask.shape
-    x0, x1, y0, y1 = xs.min() - pad, xs.max() + pad, ys.min() - pad, ys.max() + pad
-    size = max(x1 - x0, y1 - y0, 64)
-    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-    size = min(size, min(h, w))
-    x0 = int(round(min(max(cx - size / 2.0, 0), w - size)))
-    y0 = int(round(min(max(cy - size / 2.0, 0), h - size)))
-    return x0, y0, int(size)
-
-
 def inpaint(draft, mask, prompt, negative, strength, seed, side=1024, pad=48, blur=6, steps=28, cfg=5.0,
             levels=None):
     """levels: a float map of the denoise each pixel may take (strength.png). With it the
     pass runs through Differential Diffusion at the map's highest value, and `strength`
     is ignored."""
-    x0, y0, size = crop_box(mask, pad, side)
-    crop = cv2.resize(draft[y0:y0 + size, x0:x0 + size], (side, side), interpolation=cv2.INTER_LANCZOS4)
-    soft = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), blur)
-    soft = np.maximum(soft, mask.astype(np.float32))
-    given = soft
+    crop, crop_mask, box = passes.crop(draft, mask, side, pad, blur)
     if levels is not None:
+        # The map, scaled so its top is 1, is the mask Differential Diffusion reads.
         strength = float(levels.max())
-        given = levels / max(strength, 1e-6)
-    crop_mask = cv2.resize(given[y0:y0 + size, x0:x0 + size], (side, side), interpolation=cv2.INTER_LINEAR)
+        x0, y0, size = box
+        given = cv2.resize((levels / max(strength, 1e-6))[y0:y0 + size, x0:x0 + size], (side, side),
+                           interpolation=cv2.INTER_LINEAR)
+        crop_mask = (np.clip(given, 0, 1) * 255).astype(np.uint8)
     name_img = upload(crop, "af_crop.png")
-    name_mask = upload((np.clip(crop_mask, 0, 1) * 255).astype(np.uint8), "af_mask.png")
+    name_mask = upload(crop_mask, "af_mask.png")
     graph = _base(prompt, negative, seed, steps, cfg, strength, ["7", 0])
     if levels is not None:
         graph["8"] = {"class_type": "DifferentialDiffusion", "inputs": {"model": ["1", 0]}}
@@ -129,11 +120,7 @@ def inpaint(draft, mask, prompt, negative, strength, seed, side=1024, pad=48, bl
     graph["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["4", 0], "vae": ["1", 2]}}
     graph["7"] = {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["6", 0], "mask": ["5", 0]}}
     result = run(graph)[0]
-    back = cv2.resize(result, (size, size), interpolation=cv2.INTER_AREA).astype(np.float32)
-    out = draft.astype(np.float32).copy()
-    a = soft[y0:y0 + size, x0:x0 + size, None]
-    out[y0:y0 + size, x0:x0 + size] = out[y0:y0 + size, x0:x0 + size] * (1 - a) + back * a
-    return np.clip(out, 0, 255).astype(np.uint8)
+    return passes.paste(draft, result, mask, box, blur)
 
 
 def main():
@@ -148,8 +135,9 @@ def main():
     parser.add_argument("--count", type=int, default=4)
     parser.add_argument("--diff", action="store_true", help="per-pixel denoise from strength.png")
     parser.add_argument("--erase-prompt", default=None,
-                        help="two passes: the erased area first, with this prompt (the background, no hands), "
-                             "at its strength from strength.png; then the drawn fingers with --prompt")
+                        help="passes as anatomy_fix.passes plans them from strength.png and erased.png: the "
+                             "erased area first, with this prompt (the background, no hands); then the rest "
+                             "with --prompt")
     args = parser.parse_args()
     if not os.path.isdir(args.folder):
         os.makedirs(args.folder)
@@ -163,17 +151,17 @@ def main():
     mask = np.asarray(Image.open(os.path.join(args.folder, "mask.png")).convert("L")) > 127
     if args.erase_prompt is not None:
         levels = np.asarray(Image.open(os.path.join(args.folder, "strength.png")).convert("L")).astype(np.float32) / 255.0
-        top = float(levels.max())
-        drawn = float(np.median(levels[levels > 0.02]))
-        erased_area = levels > (top + drawn) / 2.0 if top > drawn + 0.1 else np.zeros_like(mask)
-        drawn_area = (levels > 0.02) & ~erased_area
+        erased_path = os.path.join(args.folder, "erased.png")
+        erased = (np.asarray(Image.open(erased_path).convert("L")) > 127) if os.path.exists(erased_path) else None
+        plan = passes.plan(levels, erased)
+        print(plan)
         row = []
         for n in range(args.count):
             image = draft
-            if erased_area.any():
-                image = inpaint(image, erased_area, args.erase_prompt, args.negative + ", hand, fingers, arm",
-                                top, args.seeds[0] + n)
-            image = inpaint(image, drawn_area, args.prompt, args.negative, drawn, args.seeds[0] + n)
+            for one in plan:
+                prompt = args.erase_prompt if one.role == "background" else args.prompt
+                image = inpaint(image, one.area, prompt, passes.negative_for(one, args.negative), one.strength,
+                                args.seeds[0] + n)
             Image.fromarray(image).save(os.path.join(args.folder, "two_%d.png" % n))
             row.append(image)
             print("two_%d.png" % n)
