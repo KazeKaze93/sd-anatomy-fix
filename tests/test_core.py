@@ -1,0 +1,187 @@
+"""Core checks on synthetic pictures: no host, no GPU.
+
+    python -m unittest discover -s tests -v
+"""
+import os
+import sys
+import unittest
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from anatomy_fix import bones as B  # noqa: E402
+from anatomy_fix import donor as D  # noqa: E402
+from anatomy_fix import erase as E  # noqa: E402
+from anatomy_fix import passes as P  # noqa: E402
+from anatomy_fix import split as SP  # noqa: E402
+from anatomy_fix import variants as V  # noqa: E402
+from anatomy_fix.common import polygon_mask  # noqa: E402
+from anatomy_fix.fan import fan  # noqa: E402
+
+SKY = (110, 150, 200)
+SKIN = (230, 185, 160)
+
+
+def scene():
+    """A palm (an ellipse of skin) on a plain sky, 320 x 300."""
+    img = np.zeros((320, 300, 3), np.uint8)
+    img[:] = SKY
+    cv2.ellipse(img, (150, 250), (55, 65), 0, 0, 360, SKIN, -1)
+    return img
+
+
+def hand_bones():
+    return fan([[150, 310], [150, 60]], "hand", "left")
+
+
+class EraseTest(unittest.TestCase):
+    def test_fills_with_surroundings(self):
+        img = np.zeros((100, 100, 3), np.uint8)
+        img[:] = SKY
+        cv2.circle(img, (50, 50), 8, (20, 20, 20), -1)
+        mask = np.zeros((100, 100), bool)
+        cv2.circle(mask.view(np.uint8), (50, 50), 11, 1, -1)
+        out = E.erase(img, mask)
+        self.assertLess(np.abs(out[mask].astype(int) - SKY).max(), 3)
+        self.assertTrue((out[~mask] == img[~mask]).all(), "nothing outside the mask changes")
+
+    def test_avoided_color_stays_out(self):
+        img = np.zeros((100, 100, 3), np.uint8)
+        img[:] = SKY
+        img[:, :45] = SKIN  # skin on the left of the hole, sky on the right
+        mask = np.zeros((100, 100), bool)
+        mask[40:60, 40:60] = True
+        out = E.erase(img, mask, 12, avoid=SKIN)
+        self.assertLess(np.abs(out[mask].astype(int) - SKY).max(), 3)
+
+
+class BonesTest(unittest.TestCase):
+    def test_draft_draws_skin_where_strokes_are(self):
+        img = scene()
+        bones = hand_bones()
+        out = B.draft(img, bones)
+        tip = np.round(bones[2].points[-1] - (bones[2].points[-1] - bones[2].points[0]) * 0.1).astype(int)
+        self.assertLess(np.abs(out[tip[1], tip[0]].astype(int) - SKIN).max(), 60)
+        self.assertTrue((img[tip[1], tip[0]] == SKY).all())
+
+    def test_hand_color_outvotes_background(self):
+        img = scene()
+        color = B.hand_color(img, hand_bones())
+        self.assertLess(np.abs(np.array(color) - SKIN).max(), 25)
+
+    def test_strength_map_levels(self):
+        img = scene()
+        bones = hand_bones()[1:3]
+        mask = polygon_mask(img.shape, [[60, 40], [240, 40], [240, 200], [60, 200]])
+        levels = B.strength_map(img.shape, bones, mask, drawn=0.5, erased=0.9)
+        on_bone = np.round(bones[0].points.mean(axis=0)).astype(int)
+        self.assertAlmostEqual(float(levels[on_bone[1], on_bone[0]]), 0.5, places=2)
+        self.assertGreater(float(levels[50, 70]), 0.85, "an erased corner gets the high level")
+        self.assertEqual(float(levels[315, 5]), 0.0)
+
+
+class FanTest(unittest.TestCase):
+    def test_five_bones_thumb_side(self):
+        left = fan([[150, 300], [150, 50]], "hand", "left")
+        right = fan([[150, 300], [150, 50]], "hand", "right")
+        self.assertEqual(len(left), 5)
+        self.assertLess(left[0].points[-1][0], 150)
+        self.assertGreater(right[0].points[-1][0], 150)
+        self.assertEqual(len(fan([[150, 300], [150, 50]], "foot")), 5)
+
+
+class SplitTest(unittest.TestCase):
+    def test_crease_darkens_and_notch_opens(self):
+        img = scene()
+        fat = B.draft(img, [B.Bone([[150, 200], [150, 80]], 44, 0.9)])
+        crease = SP.Crease([[150, 195], [150, 90]], 22)
+        out = SP.split(fat, [crease], depth=0.6)
+        self.assertLess(SP.tone(out, [crease]), SP.tone(fat, [crease]) - 30)
+        # Just inside the old round tip, the notch shows the sky.
+        self.assertLess(np.abs(out[66, 150].astype(int) - SKY).max(), 40)
+        self.assertGreater(np.abs(fat[66, 150].astype(int) - SKY).max(), 40)
+
+
+class DonorTest(unittest.TestCase):
+    def test_transform_carries_line_onto_line(self):
+        m = D.transform([[0, 0], [10, 0]], [[5, 5], [5, 25]])
+        np.testing.assert_allclose(m @ [0, 0, 1], [5, 5], atol=1e-9)
+        np.testing.assert_allclose(m @ [10, 0, 1], [5, 25], atol=1e-9)
+        mirrored = D.transform([[0, 0], [10, 0]], [[5, 5], [5, 25]], mirror=True)
+        np.testing.assert_allclose(mirrored @ [10, 0, 1], [5, 25], atol=1e-9)
+        # A point beside the line lands on the other side of the target line.
+        self.assertLess((m @ [0, 1, 1])[0], 5)
+        self.assertGreater((mirrored @ [0, 1, 1])[0], 5)
+
+    def test_place_copies_the_fragment(self):
+        img = np.zeros((200, 200, 3), np.uint8)
+        img[:] = SKY
+        cv2.rectangle(img, (20, 20), (40, 80), (200, 40, 40), -1)
+        src = np.zeros((200, 200), bool)
+        src[15:86, 15:46] = True
+        out, alpha = D.place(img, src, [[30, 80], [30, 20]], [[150, 180], [150, 120]], match=0.0)
+        self.assertLess(np.abs(out[150, 150].astype(int) - (200, 40, 40)).max(), 10)
+        self.assertGreater(float(alpha[150, 150]), 0.95)
+
+
+class VariantsTest(unittest.TestCase):
+    def test_counts_fingers(self):
+        img = scene()
+        bones = hand_bones()
+        out = B.draft(img, bones, outline=1.5)
+        area = V.area_for(img.shape, bones)
+        width = float(np.median([b.width for b in bones]))
+        anchors = [b.points[0] for b in bones]
+        found, _ = V.tips(out, area, SKIN, width, anchors=anchors)
+        self.assertEqual(len(found), 5)
+        fewer = B.draft(img, bones[:4], outline=1.5)
+        found, _ = V.tips(fewer, area, SKIN, width, anchors=anchors)
+        self.assertEqual(len(found), 4)
+
+    def test_rank_puts_right_count_first(self):
+        img = scene()
+        bones = hand_bones()
+        area = V.area_for(img.shape, bones)
+        width = float(np.median([b.width for b in bones]))
+        results = [B.draft(img, bones[:3], outline=1.5), B.draft(img, bones, outline=1.5)]
+        order = V.rank(results, area, SKIN, width, expected=5, anchors=[b.points[0] for b in bones])
+        self.assertEqual(order[0][0], 1)
+
+
+class PassesTest(unittest.TestCase):
+    def test_plan_splits_erased_from_drawn(self):
+        levels = np.zeros((100, 100), np.float32)
+        levels[10:40, 10:40] = 0.9
+        levels[50:90, 50:90] = 0.5
+        erased = np.zeros((100, 100), bool)
+        erased[10:40, 10:40] = True
+        self.assertEqual([p.role for p in P.plan(levels)], ["subject"], "no erased mask, no background pass")
+        plan = P.plan(levels, erased)
+        self.assertEqual([p.role for p in plan], ["background", "subject"])
+        self.assertAlmostEqual(plan[0].strength, 0.9, places=5)
+        self.assertAlmostEqual(plan[1].strength, 0.5, places=5)
+        self.assertIn("fingers", P.negative_for(plan[0], "lowres"))
+        self.assertEqual(P.negative_for(plan[1], "lowres"), "lowres")
+
+    def test_single_level_is_one_pass(self):
+        levels = np.zeros((100, 100), np.float32)
+        levels[20:80, 20:80] = 0.45
+        self.assertEqual([p.role for p in P.plan(levels)], ["subject"])
+
+    def test_paste_changes_only_the_area(self):
+        img = np.random.RandomState(1).randint(0, 255, (300, 400, 3)).astype(np.uint8)
+        area = np.zeros((300, 400), bool)
+        area[100:150, 200:260] = True
+        piece, mask, box = P.crop(img, area, side=256)
+        self.assertEqual(piece.shape, (256, 256, 3))
+        out = P.paste(img, np.zeros_like(piece), area, box)
+        self.assertTrue((out[area] < 5).all())
+        far = np.ones((300, 400), bool)
+        far[60:190, 160:300] = False
+        self.assertTrue((out[far] == img[far]).all())
+
+
+if __name__ == "__main__":
+    unittest.main()

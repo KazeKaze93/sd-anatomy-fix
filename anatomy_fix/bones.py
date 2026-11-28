@@ -11,14 +11,14 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from .common import LUMA, disk_pixels, line_color, middle_color, polygon_mask  # noqa: F401
+from .erase import erase as erase_area
+
 # Shape of each preset. taper: width at the tip as a share of the width at the base.
 PRESETS = {
     "finger": {"taper": 0.78},
     "toe": {"taper": 0.92},
 }  # type: Dict[str, Dict[str, float]]
-
-LUMA = np.array([0.299, 0.587, 0.114], np.float32)
-
 
 class Bone(object):
     """One stroke.
@@ -76,21 +76,6 @@ def _normal(bone):
     return np.array([-d[1], d[0]])
 
 
-def _disk_pixels(rgb, center, radius, avoid=None):
-    h, w = rgb.shape[:2]
-    cx, cy = center
-    r = int(max(2, round(radius)))
-    x0, x1 = max(0, int(cx) - r), min(w, int(cx) + r + 1)
-    y0, y1 = max(0, int(cy) - r), min(h, int(cy) + r + 1)
-    if x1 <= x0 or y1 <= y0:
-        return np.zeros((0, 3), np.float32)
-    yy, xx = np.mgrid[y0:y1, x0:x1]
-    inside = (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
-    if avoid is not None:
-        kept = inside & ~avoid[y0:y1, x0:x1]
-        if kept.sum() >= 10:
-            inside = kept
-    return rgb[y0:y1, x0:x1][inside].astype(np.float32)
 
 
 def sample_color(rgb, bone, mask=None):
@@ -104,13 +89,8 @@ def sample_color(rgb, bone, mask=None):
     """
     way = bone.points[1] - bone.points[0]
     way = way / max(np.linalg.norm(way), 1e-6)
-    pixels = _disk_pixels(rgb, bone.points[0] - way * 0.7 * bone.width, 0.6 * bone.width, mask)
-    if not len(pixels):
-        return (200, 160, 140)
-    middle = np.median(pixels, axis=0)
-    apart = np.linalg.norm(pixels - middle, axis=1)
-    near = pixels[apart <= np.percentile(apart, 60)]
-    return tuple(int(v) for v in np.median(near, axis=0))
+    pixels = disk_pixels(rgb, bone.points[0] - way * 0.7 * bone.width, 0.6 * bone.width, mask)
+    return middle_color(pixels)
 
 
 def hand_color(rgb, bones, mask=None):
@@ -126,25 +106,6 @@ def hand_color(rgb, bones, mask=None):
     return tuple(int(v) for v in np.median(agree, axis=0))
 
 
-def line_color(rgb, mask, ring, skin):
-    # type: (np.ndarray, np.ndarray, int, Sequence[float]) -> Tuple[int, int, int]
-    """The color of the drawing's outlines: the darkest pixels around the masked area.
-
-    Lines are thin, so they are a small share of what lies around: only the darkest
-    percent is looked at. When even that is not clearly darker than the skin, there are
-    no lines to copy, and a deep shade of the skin is used.
-    """
-    fallback = tuple(int(v * 0.4) for v in skin)
-    grown = cv2.dilate(mask.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ring + 1,) * 2))
-    around = rgb[(grown > 0) & ~mask].astype(np.float32)
-    if len(around) < 20:
-        return fallback
-    tone = around @ LUMA
-    dark = around[tone <= np.percentile(tone, 1)]
-    color = np.median(dark, axis=0)
-    if float(color @ LUMA) > 0.6 * float(np.asarray(skin, np.float32) @ LUMA):
-        return fallback
-    return tuple(int(v) for v in color)
 
 
 def light_side(rgb, bones, mask):
@@ -165,70 +126,8 @@ def light_side(rgb, bones, mask):
     return total / size
 
 
-def _fill(window, hole, surface, tall):
-    """Paint the hole with what lies around it, each pixel counted by how much it looks like
-    the surface (from sd-text-fix). Near pixels are used first, so a gradient runs on."""
-    if surface.sum() < 20:
-        return cv2.inpaint(window, hole.astype(np.uint8) * 255, 3, cv2.INPAINT_TELEA)
-    pixels = window.astype(np.float32)
-    tone = np.median(pixels[surface], axis=0)
-    apart = np.linalg.norm(pixels - tone, axis=2)
-    spread = max(25.0, 2.5 * float(np.median(apart[surface])))
-    weight = np.where(hole, 0.0, np.exp(-(apart / spread) ** 2)).astype(np.float32)
-    filled = np.zeros_like(pixels)
-    done = np.zeros(hole.shape, bool)
-    for sigma in (0.15 * tall, 0.4 * tall, 1.0 * tall, 2.5 * tall):
-        sigma = max(1.0, sigma)
-        total = cv2.GaussianBlur(weight, (0, 0), sigma)
-        mixed = cv2.GaussianBlur(pixels * weight[..., None], (0, 0), sigma)
-        ready = hole & ~done & (total > 0.08)
-        filled[ready] = mixed[ready] / total[ready][:, None]
-        done |= ready
-        if done[hole].all():
-            break
-    filled[hole & ~done] = tone
-    out = pixels.copy()
-    out[hole] = filled[hole]
-    return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def clear(rgb, mask, width, skin=None):
-    # type: (np.ndarray, np.ndarray, float, Optional[Sequence[float]]) -> np.ndarray
-    """Paint the masked area over with what surrounds it: the bad fingers go away before
-    the new ones are drawn, so the model is not shown two answers at once.
-
-    With `skin` given, pixels of that color are left out of what the hole is filled from:
-    around the bad fingers lie the palm and the good fingers, and where a finger is taken
-    away the background has to show, not a smear of skin. (The new fingers are drawn over
-    the fill anyway.)"""
-    ring = int(max(4, round(0.6 * width)))
-    grown = cv2.dilate(mask.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ring + 1,) * 2)) > 0
-    ys, xs = np.nonzero(grown)
-    if not len(ys):
-        return rgb
-    pad = ring
-    y0, y1 = max(0, ys.min() - pad), min(rgb.shape[0], ys.max() + pad + 1)
-    x0, x1 = max(0, xs.min() - pad), min(rgb.shape[1], xs.max() + pad + 1)
-    window = np.ascontiguousarray(rgb[y0:y1, x0:x1])
-    hole = mask[y0:y1, x0:x1]
-    surface = grown[y0:y1, x0:x1] & ~hole
-    if skin is not None:
-        apart = np.linalg.norm(window.astype(np.float32) - np.asarray(skin, np.float32), axis=2)
-        background = surface & (apart > 45.0)
-        if background.sum() >= 20:
-            surface = background
-            # Skin around the hole must not leak in through the blur of the fill either.
-            window = window.copy()
-            hole = hole | (grown[y0:y1, x0:x1] & ~background & ~mask[y0:y1, x0:x1])
-            keep = ~background & ~mask[y0:y1, x0:x1]
-            filled = _fill(window, hole, surface, width)
-            filled[keep] = window[keep]
-            out = rgb.copy()
-            out[y0:y1, x0:x1] = filled
-            return out
-    out = rgb.copy()
-    out[y0:y1, x0:x1] = _fill(window, hole, surface, width)
-    return out
 
 
 def draft(rgb, bones, mask=None, color=None, outline=0.0, shading=0.6, surface=0.5, erase=True):
@@ -250,7 +149,7 @@ def draft(rgb, bones, mask=None, color=None, outline=0.0, shading=0.6, surface=0
     source = rgb
     skin = np.array(color if color is not None else hand_color(source, bones, mask), np.float32)
     width = float(np.median([b.width for b in bones]))
-    base = clear(rgb, mask, width, skin) if (mask is not None and erase) else rgb
+    base = erase_area(rgb, mask, width, skin) if (mask is not None and erase) else rgb
     out = base.astype(np.float32)
     light = light_side(source, bones, mask)
     gray = base.astype(np.float32) @ LUMA
@@ -359,12 +258,15 @@ def strength_map(shape, bones, mask=None, drawn=0.5, erased=0.85, grow=0.12, out
     return out
 
 
-def polygon_mask(shape, points):
-    # type: (Tuple[int, ...], Sequence[Sequence[float]]) -> np.ndarray
-    """A bool mask from an outline drawn as a polygon."""
-    mask = np.zeros(shape[:2], np.uint8)
-    cv2.fillPoly(mask, [np.round(np.asarray(points, np.float64)).astype(np.int32)], 1)
-    return mask > 0
+
+
+def erased_area(shape, bones, mask, grow=0.12):
+    # type: (Tuple[int, ...], Sequence[Bone], Optional[np.ndarray], float) -> np.ndarray
+    """What `draft` paints over and does not draw on: the mask without the new fingers and
+    their near edge. This is what a background pass works on (passes.plan)."""
+    if mask is None:
+        return np.zeros(shape[:2], bool)
+    return mask & ~blend_mask(shape, bones, None, grow)
 
 
 def overlay(rgb, bones, mask=None):
