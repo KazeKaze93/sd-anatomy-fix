@@ -2,7 +2,8 @@ import { Play, Square } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Field, Input, Section, Select, SliderField, SwitchField, Textarea, ToggleGroup } from '@/components/ui/controls'
-import { copyAgain, isEmpty, runVariants, setEye, setGaze, setLevels, setLook, setModel, setMouth, setPrompts, setTools, stopRun, useStore } from '@/store'
+import { copyAgain, isEmpty, modelFor, runVariants, setEye, setGaze, setGuide, setLevels, setLook, setModel, setMouth, setPrompts, setTools, stopRun, useStore } from '@/store'
+import type { GuideKind } from '@/types'
 import type { Preset } from '@/types'
 
 const pct = (value: number) => `${Math.round(value * 100)}%`
@@ -197,7 +198,7 @@ function RunSection() {
       <Field label="Prompt">
         <Textarea value={prompts.prompt} onChange={(e) => setPrompts({ prompt: e.target.value })} rows={3} />
       </Field>
-      <Field label="Background" hint="What lies behind the erased place, and nothing else: sky, a wall, a sleeve. Empty: the prompt above, with hands kept out.">
+      <Field label="Background" hint="What lies behind the erased place, and nothing else: sky, a wall, a sleeve. Empty: no prompt, the model goes on with what is around; hands and faces are kept out either way.">
         <Input value={prompts.background} placeholder={hasBackground ? 'e.g. sky, clouds' : 'used when something is erased'} onChange={(e) => setPrompts({ background: e.target.value })} />
       </Field>
       <Field label="Negative">
@@ -252,6 +253,58 @@ function RunSection() {
   )
 }
 
+const GUIDE_LABELS: Record<GuideKind, string> = { depth: 'Depth', skeleton: 'Skeleton', outline: 'Outline' }
+
+function GuideSection() {
+  const options = useStore((s) => s.options)
+  const guide = useStore((s) => s.guide)
+  const draft = useStore((s) => s.draft)
+  const models = options?.controlnets ?? []
+  if (!models.length) {
+    return (
+      <Section title="Guide (ControlNet)" defaultOpen={false}>
+        <p className="text-xs text-muted-foreground">
+          Not available: this host has no ControlNet models. The Guide uses the ControlNet built into Forge and reForge, with an SDXL ControlNet model in models/ControlNet: a union model (xinsir promax) covers depth, skeleton and outline; an OpenPose model the skeleton.
+        </p>
+      </Section>
+    )
+  }
+  const offered = draft?.guides ?? []
+  const kind = guide.kind
+  const model = kind !== 'none' ? modelFor(kind, guide.model, models) : ''
+  return (
+    <Section title="Guide (ControlNet)" defaultOpen={false}>
+      <p className="text-xs text-muted-foreground">Drawn from the same marks: no need to draw anything again.</p>
+      <ToggleGroup
+        value={kind}
+        onValueChange={(value) => setGuide({ kind: value as GuideKind | 'none' })}
+        items={[
+          { value: 'none', label: 'Off' },
+          ...(['depth', 'skeleton', 'outline'] as GuideKind[]).map((k) => ({
+            value: k,
+            label: GUIDE_LABELS[k],
+            hint: offered.includes(k) ? undefined : k === 'outline' ? 'Needs bones, eyes or a mouth' : 'Needs bones',
+          })),
+        ]}
+      />
+      {kind !== 'none' && !offered.includes(kind) && draft && (
+        <p className="text-xs text-warning">{kind === 'outline' ? 'Place bones, eyes or a mouth for an outline.' : 'Place bones for this guide.'}</p>
+      )}
+      {kind === 'skeleton' && <p className="text-xs text-muted-foreground">A skeleton is a hand: the first bone is taken for the thumb (the fan places them so).</p>}
+      {kind !== 'none' && (
+        <>
+          <Field label="Model">
+            <Select value={model || models[0]} options={models} onValueChange={(value) => setGuide({ model: value })} />
+          </Field>
+          {!model && <p className="text-xs text-warning">No model fits this guide by its name: pick one.</p>}
+          <SliderField label="Weight" value={guide.weight} min={0.1} max={1.5} step={0.05} format={(v) => v.toFixed(2)} onChange={(weight) => setGuide({ weight })} />
+          <SliderField label="Until" hint="Followed for this share of the steps; the model finishes the details on its own." value={guide.end} min={0.1} max={1} step={0.05} format={pct} onChange={(end) => setGuide({ end })} />
+        </>
+      )}
+    </Section>
+  )
+}
+
 function LookSection() {
   const look = useStore((s) => s.look)
   const levels = useStore((s) => s.levels)
@@ -280,6 +333,7 @@ export function SidePanel() {
   return (
     <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l bg-background">
       <ToolSection />
+      <GuideSection />
       <LookSection />
       <RunSection />
     </aside>

@@ -29,7 +29,10 @@ class FakeHost(web.Host):
     def samplers(self):
         return ["Euler a", "DPM++ 2M"]
 
-    def inpaint(self, image, area, prompt, negative, strength, seed, model):
+    def controlnets(self):
+        return ["diffusion_pytorch_model_promax.safetensors", "OpenPoseXL2.safetensors"]
+
+    def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
         import time
         time.sleep(0.4)
         out = image.copy()
@@ -50,10 +53,10 @@ class ComfyHost(FakeHost):
     def samplers(self):
         return ["euler_ancestral"]
 
-    def inpaint(self, image, area, prompt, negative, strength, seed, model):
+    def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
         return self.comfy.inpaint(image, area, prompt, negative, strength, seed, side=int(model["resolution"]),
                                   pad=int(model["padding"]), blur=float(model["blur"]), steps=int(model["steps"]),
-                                  cfg=float(model["cfg"]))
+                                  cfg=float(model["cfg"]), guide=guide)
 
 
 def main():

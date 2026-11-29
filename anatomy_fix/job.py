@@ -13,6 +13,7 @@ The editor sends a plain description (a dict, as JSON):
       "gaze":    [0, 0],
       "mouths":  [{"left": [x, y], "right": [x, y], "upper": [x, y], "lower": [x, y],
                    "top": 0.45, "bottom": 0, "gaps": 0}, ...],
+      "guide":   {"kind": "depth", "weight": 0.6, "end": 0.6, "model": ""},
       "look":    {"outline": 0, "shading": 0.6, "surface": 0.5, "depth": 0.5, "lash": 0.3,
                   "color": null},
       "levels":  {"drawn": 0.5, "erased": 0.9, "split": 0.45, "copy": 0.35, "edge": 0.45,
@@ -30,6 +31,8 @@ eyes     eyes set by their corners and iris. Those with "redraw" are drawn from 
 gaze     where the redrawn irises look, in iris radii (x, y), all moved together
 mouths   open mouths set by their corners and a point on each lip's inner edge; their
          teeth are drawn from the Template
+guide    a ControlNet guide drawn from the same marks (guide.py): depth, skeleton or
+         outline; null or no "kind" for none. "model" names the host's ControlNet model
 
 `build` gives the draft, the strength map, what was erased, and what Variants needs to
 rank the results: tip count with bones, symmetry with two eyes, likeness of the copies
@@ -43,6 +46,7 @@ import numpy as np
 from . import bones as B
 from . import donor as D
 from . import eye as EY
+from . import guide as GU
 from . import passes as P
 from . import split as SP
 from . import teeth as TE
@@ -87,7 +91,7 @@ class Built(object):
               gaze applied), for the symmetry check
     """
 
-    def __init__(self, draft, levels, erased, mask, bones, skin, width, eyes=None, donors=None):
+    def __init__(self, draft, levels, erased, mask, bones, skin, width, eyes=None, donors=None, guide=None):
         self.draft = draft
         self.levels = levels
         self.erased = erased
@@ -97,9 +101,10 @@ class Built(object):
         self.width = width
         self.eyes = eyes or []
         self.donors = donors or []  # (source mask, from line, to line, mirror)
+        self.guide = guide  # a passes.Guide, or None
 
     def plan(self):
-        return P.plan(self.levels, self.erased)
+        return P.plan(self.levels, self.erased, guide=self.guide)
 
     def counting(self, source):
         # type: (np.ndarray) -> Optional[Dict]
@@ -138,11 +143,13 @@ class Variant(object):
 def run(source, built, inpaint, count=4, seed=1, prompt="", background="", negative="", stop=None):
     """Run the planned passes `count` times, with seeds seed, seed + 1, ...
 
-    inpaint(image, area, prompt, negative, strength, seed) -> image is the host's masked
-    inpaint: RGB uint8 in, RGB uint8 out, `area` a bool mask, "only masked" done by the
-    host or with passes.crop / passes.paste. One pass's result is the next pass's input.
+    inpaint(image, area, prompt, negative, strength, seed[, guide=Guide]) -> image is the
+    host's masked inpaint: RGB uint8 in, RGB uint8 out, `area` a bool mask, "only masked"
+    done by the host or with passes.crop / passes.paste. A pass with a guide passes it as
+    the keyword `guide`. One pass's result is the next pass's input.
     `background` is the prompt of a background pass (what lies behind the erased place);
-    empty takes the main prompt with hands kept out by the negative.
+    empty leaves the pass without a prompt: the model goes on with what lies around the
+    place. (The main prompt there drew what it names, a whole person, into the erased spot.)
     stop() -> bool is asked between variants, to end a run early.
 
     Returns the variants, the best judged first (tip count, or eye symmetry); with nothing
@@ -157,8 +164,12 @@ def run(source, built, inpaint, count=4, seed=1, prompt="", background="", negat
         image = built.draft
         this_seed = int(seed) + n
         for one in plan:
-            text = (background or prompt) if one.role == "background" else prompt
-            image = inpaint(image, one.area, text, P.negative_for(one, negative), one.strength, this_seed)
+            text = background if one.role == "background" else prompt
+            if one.guide is not None:
+                image = inpaint(image, one.area, text, P.negative_for(one, negative), one.strength, this_seed,
+                                guide=one.guide)
+            else:
+                image = inpaint(image, one.area, text, P.negative_for(one, negative), one.strength, this_seed)
         variant = Variant(image, this_seed)
         if counting is not None and counting["kind"] == "symmetry":
             variant.asymmetry = EY.asymmetry(image, counting["eyes"][0], counting["eyes"][1])
@@ -291,4 +302,15 @@ def build(rgb, job):
             erased &= ~SP.area(shape, crease, 0.6)
 
     levels = P.combine(*maps) if maps else np.zeros(shape[:2], np.float32)
-    return Built(image, levels, erased, mask, bones, skin, width, [e for e, _ in eyes], donors)
+    guide = None
+    wanted = job.get("guide") or {}
+    if wanted.get("kind") in GU.KINDS:
+        drawn_eyes_now = [e for e, redraw in eyes if redraw]
+        use_mask = mask if mask.any() else None
+        hand = GU.hand_mask(rgb, bones, use_mask) if (bones and wanted["kind"] == "depth") else None
+        picture = GU.render(wanted["kind"], shape, bones, drawn_eyes_now, mouths, picture=rgb,
+                            keep=levels > 0.02, hand=hand)
+        if picture is not None:
+            guide = P.Guide(picture, wanted["kind"], float(wanted.get("weight", 0.6)),
+                            float(wanted.get("end", 0.6)), str(wanted.get("model") or ""))
+    return Built(image, levels, erased, mask, bones, skin, width, [e for e, _ in eyes], donors, guide)

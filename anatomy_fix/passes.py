@@ -15,7 +15,20 @@ import cv2
 import numpy as np
 
 # Words added to the negative prompt of a background pass.
-NOT_HANDS = "hand, hands, fingers, arm"
+NOT_HANDS = "hand, hands, fingers, arm, person, face"
+
+
+class Guide(object):
+    """A ControlNet guide for a pass: the picture (RGB uint8, the size of the image), its
+    kind (depth, skeleton, outline), how strongly it is followed, until which share of
+    the steps, and the name of the ControlNet model the host should use."""
+
+    def __init__(self, image, kind, weight=0.6, end=0.6, model=""):
+        self.image = image
+        self.kind = kind
+        self.weight = float(weight)
+        self.end = float(end)
+        self.model = model or ""
 
 
 class Pass(object):
@@ -25,25 +38,28 @@ class Pass(object):
     strength  denoise
     role      "background": the prompt names only what lies behind (the erased place);
               "subject": the full prompt (the drawn fingers, the copy, the crease)
+    guide     a Guide for a subject pass, or None
     """
 
-    def __init__(self, area, strength, role):
+    def __init__(self, area, strength, role, guide=None):
         self.area = area
         self.strength = float(strength)
         self.role = role
+        self.guide = guide
 
     def __repr__(self):
         return "Pass(%s, %.2f, %d px)" % (self.role, self.strength, int(self.area.sum()))
 
 
-def plan(levels, erased=None, floor=0.02):
-    # type: (np.ndarray, Optional[np.ndarray], float) -> List[Pass]
+def plan(levels, erased=None, floor=0.02, guide=None):
+    # type: (np.ndarray, Optional[np.ndarray], float, Optional[Guide]) -> List[Pass]
     """Passes from a strength map (float, 0..1, as the tools' strength_map gives it).
 
     erased  bool mask of what a tool painted over (bones.erased_area). It gets a background
             pass first, at the map's top level there. Which pixels were erased is the
             tool's to say: a high level alone does not mean it (a copy's edge is high too).
-    Everything else that may change gets one subject pass, at the level most of it has.
+    Everything else that may change gets one subject pass, at the level most of it has,
+    with the `guide` when there is one (a background pass has nothing to follow).
     """
     used = levels > floor
     if not used.any():
@@ -55,7 +71,7 @@ def plan(levels, erased=None, floor=0.02):
     rest = used & ~erased
     if rest.any():
         # Most of the area sits at the tool's level; its soft edges pull the median down.
-        passes.append(Pass(rest, float(np.percentile(levels[rest], 75)), "subject"))
+        passes.append(Pass(rest, float(np.percentile(levels[rest], 75)), "subject", guide))
     return passes
 
 

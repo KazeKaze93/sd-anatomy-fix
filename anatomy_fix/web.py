@@ -54,7 +54,7 @@ LIMITS = {
     "drawn": (0.1, 0.9), "erased": (0.3, 1.0), "split": (0.1, 0.9), "copy": (0.1, 0.9), "edge": (0.1, 0.9),
     "eye": (0.1, 0.9), "teeth": (0.1, 0.9), "top": (0.0, 1.0), "bottom": (0.0, 1.0), "gaps": (0, 24),
     "width": (1.0, 600.0), "radius": (1.0, 400.0), "cover": (0.0, 0.9), "lower": (0.0, 0.9),
-    "gaze": (-1.5, 1.5),
+    "gaze": (-1.5, 1.5), "guide_weight": (0.0, 2.0), "guide_end": (0.05, 1.0),
 }
 
 _lock = threading.Lock()
@@ -143,6 +143,12 @@ def clean_job(given):
                               "top": _number(item.get("top"), 0.45, LIMITS["top"]),
                               "bottom": _number(item.get("bottom"), 0.0, LIMITS["bottom"]),
                               "gaps": _number(item.get("gaps"), 0, LIMITS["gaps"], whole=True)})
+    guide = given.get("guide")
+    if isinstance(guide, dict) and guide.get("kind") in ("depth", "skeleton", "outline"):
+        job["guide"] = {"kind": guide["kind"],
+                        "weight": _number(guide.get("weight"), 0.6, LIMITS["guide_weight"]),
+                        "end": _number(guide.get("end"), 0.6, LIMITS["guide_end"]),
+                        "model": str(guide.get("model") or "")[:300]}
     gaze = given.get("gaze")
     if isinstance(gaze, list) and len(gaze) == 2:
         job["gaze"] = [_number(gaze[0], 0.0, LIMITS["gaze"]), _number(gaze[1], 0.0, LIMITS["gaze"])]
@@ -263,6 +269,7 @@ class Session(object):
             self.built_key = key
             self.png.pop("draft", None)
             self.png.pop("levels", None)
+            self.png.pop("guide", None)
         return self.built
 
 
@@ -347,6 +354,10 @@ def session_png(session, which):
         if session.built is None:
             return None
         image = Image.fromarray((np.clip(session.built.levels, 0, 1) * 255).astype(np.uint8), "L")
+    elif which == "guide":
+        if session.built is None or session.built.guide is None:
+            return None
+        image = Image.fromarray(session.built.guide.image)
     elif which.startswith("variant-"):
         variant = _variant(session, which[len("variant-"):])
         if variant is None:
@@ -379,11 +390,16 @@ class Host(object):
         image.save(path, "PNG", pnginfo=info)
         return path
 
-    def inpaint(self, image, area, prompt, negative, strength, seed, model):
-        """One masked inpaint: RGB uint8 in and out, `area` a bool mask."""
+    def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
+        """One masked inpaint: RGB uint8 in and out, `area` a bool mask. `guide`: a
+        passes.Guide to follow with a ControlNet, or None."""
         raise RuntimeError("The model pass is not available in this host.")
 
     def samplers(self):
+        return []
+
+    def controlnets(self):
+        """The ControlNet models the host can use; none: the Guide is not offered."""
         return []
 
     def can_inpaint(self):
@@ -397,6 +413,7 @@ class Host(object):
 
 def answer_options(host):
     return 200, {"samplers": host.samplers(), "canInpaint": host.can_inpaint(), "host": host.name,
+                 "controlnets": host.controlnets(),
                  "settings": load_settings(), "defaults": {"model": MODEL_DEFAULTS, "look": J.LOOK,
                                                            "levels": J.LEVELS},
                  "limits": LIMITS}
@@ -438,7 +455,10 @@ def answer_draft(body):
         session.version += 1
         version = session.version
     counting = built.counting(session.rgb)
+    from .guide import available
     return 200, {"version": version, "plan": _plan_payload(built),
+                 "guides": available(built.bones, built.eyes, job["mouths"]),
+                 "guide": built.guide.kind if built.guide is not None else None,
                  "expected": counting["expected"] if counting and counting["kind"] == "tips" else None,
                  "judge": counting["kind"] if counting else None}
 
@@ -499,11 +519,13 @@ def answer_run(body, host):
     session.result = None
     session.png.pop("result", None)
 
-    def inpaint(image, area, prompt, negative, strength, this_seed):
+    def inpaint(image, area, prompt, negative, strength, this_seed, guide=None):
         while host.busy() and not run.stopped:
             time.sleep(0.5)
         # A small area gets a wider padding, so the model sees what is around it.
         settings = dict(model, padding=passes.context_padding(area, model["padding"]))
+        if guide is not None:
+            return host.inpaint(image, area, prompt, negative, strength, this_seed, settings, guide=guide)
         return host.inpaint(image, area, prompt, negative, strength, this_seed, settings)
 
     def work():

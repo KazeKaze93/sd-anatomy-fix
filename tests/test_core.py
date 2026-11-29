@@ -231,7 +231,7 @@ class JobTest(unittest.TestCase):
         variants = J.run(img, built, inpaint, count=2, seed=7, prompt="hand", background="sky", negative="bad")
         self.assertEqual([v.seed for v in variants], [8, 7])
         self.assertEqual(variants[0].tips, 5)
-        self.assertEqual(calls[0][:2], ("sky", "bad, hand, hands, fingers, arm"))
+        self.assertEqual(calls[0][:2], ("sky", "bad, hand, hands, fingers, arm, person, face"))
         self.assertEqual(calls[1][0], "hand")
 
 

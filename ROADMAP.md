@@ -10,7 +10,7 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 - [x] **3. Editor.**
 - [x] **4. Eyes:** Donor (mirror), Template (eye), gaze direction, Variants by symmetry.
 - [x] **5. Paired details, teeth, ears, feet:** on the same Donor and Template. Feet use the toe preset and the foot fan of Bones; ears and paired details use Donor with Mirror or Copy again; teeth have a Template of their own.
-- [ ] **6. Guide** (ControlNet).
+- [x] **6. Guide** (ControlNet).
 - [ ] **7. Limbs:** Bones with a joint, Erase (large).
 - [ ] **8. 3D** (the most expensive, last).
 - [ ] **9. ComfyUI node, documentation, release.**
@@ -68,9 +68,9 @@ Drawn from points. No dependencies.
 
 The same Bones and Template drafts rendered as a ControlNet guide. Needs ControlNet.
 
-- [ ] Depth (6)
-- [ ] Skeleton (6)
-- [ ] Outline (6)
+- [x] Depth (6)
+- [x] Skeleton (6)
+- [x] Outline (6)
 
 ### 3D
 
@@ -91,8 +91,8 @@ N results per run, sorted without neural networks. A hint, not a judge. No depen
 ## Interface
 
 - [x] Live preview of the draft before the model runs
-- [ ] One set of strokes shared by Bones and Guide, switching without redrawing
-- [ ] ControlNet tools disabled when ControlNet is missing, with a note on what to install
+- [x] One set of strokes shared by Bones and Guide, switching without redrawing
+- [x] ControlNet tools disabled when ControlNet is missing, with a note on what to install
 - [x] Default tool: Bones
 
 ## Hosts
