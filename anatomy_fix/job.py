@@ -110,21 +110,23 @@ class Built(object):
         # type: (np.ndarray) -> Optional[Dict]
         """What Variants needs to rank results: by tip count when there are bones, by the
         likeness of the two eyes when there are two; None when there is nothing to judge."""
-        if not self.bones:
+        # Tips are counted on fingers and toes; an arm or a leg has one end and no count.
+        fingers = [b for b in self.bones if b.preset != "limb"]
+        if not fingers:
             if len(self.eyes) == 2:
                 return {"kind": "symmetry", "eyes": self.eyes}
             if self.donors:
                 return {"kind": "likeness", "donors": self.donors}
             return None
-        area = V.area_for(source.shape, self.bones, self.mask if self.mask.any() else None)
+        area = V.area_for(source.shape, fingers, self.mask if self.mask.any() else None)
         return {
             "kind": "tips",
             "area": area,
             "skin": self.skin,
-            "width": self.width,
-            "expected": V.expected_tips(self.bones, area),
-            "anchors": [b.points[0] for b in self.bones],
-            "background": V.background_colors(source, area, self.skin, self.width),
+            "width": float(np.median([b.width for b in fingers])),
+            "expected": V.expected_tips(fingers, area),
+            "anchors": [b.points[0] for b in fingers],
+            "background": V.background_colors(source, area, self.skin, float(np.median([b.width for b in fingers]))),
         }
 
 

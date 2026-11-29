@@ -16,6 +16,8 @@ function ToolSection() {
       <Section title="Mask">
         <SliderField label="Brush" value={tools.brush} min={4} max={400} step={1} format={(v) => `${v}px`} onChange={(brush) => setTools({ brush })} />
         <SwitchField label="Eraser (or hold Alt)" checked={tools.erase} onChange={(erase) => setTools({ erase })} />
+        <Button size="sm" variant="secondary" onClick={() => setLevels({ erased: 1 })}>Large area: erase fully</Button>
+        <p className="text-xs text-muted-foreground">For an extra arm or leg: the painted place is repainted at full strength. Name what is behind it in Background below (a wall, the sky, a sleeve).</p>
         <p className="text-xs text-muted-foreground">
           Paint over what is wrong. With bones placed, the painted area is painted over before the fingers are drawn; alone, it is just erased and repainted.
         </p>
@@ -33,16 +35,17 @@ function ToolSection() {
               items={[
                 { value: 'finger', label: 'Finger' },
                 { value: 'toe', label: 'Toe' },
+                { value: 'limb', label: 'Limb', hint: 'An arm or a leg in two parts, with a joint' },
               ]}
             />
           </Field>
         )}
         <SliderField
-          label="Finger width"
-          hint="Thickness at the base, in image pixels. Match a good finger nearby."
+          label={tools.preset === 'limb' && tool === 'bones' ? 'Limb width' : 'Finger width'}
+          hint="Thickness at the base, in image pixels. Match a good finger (or the other arm) nearby."
           value={tools.width}
           min={3}
-          max={200}
+          max={tools.preset === 'limb' ? 400 : 200}
           step={1}
           format={(v) => `${v}px`}
           onChange={(width) => setTools({ width })}
@@ -311,6 +314,24 @@ function LookSection() {
   return (
     <>
       <Section title="Draft" defaultOpen={false}>
+        <Field label="Color" hint="The drawn fingers' or limb's color. Sampled next to the bones, or picked: a sleeve and a bare arm are not one color.">
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              className="h-7 w-10 cursor-pointer rounded border border-input bg-transparent"
+              value={look.color ? '#' + look.color.map((v) => v.toString(16).padStart(2, '0')).join('') : '#e6b8a0'}
+              onChange={(e) => {
+                const hex = e.target.value
+                setLook({ color: [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number] })
+              }}
+            />
+            {look.color ? (
+              <Button size="sm" variant="ghost" onClick={() => setLook({ color: null })}>Sample instead</Button>
+            ) : (
+              <span className="text-xs text-muted-foreground">sampled</span>
+            )}
+          </div>
+        </Field>
         <SliderField label="Outline" hint="A drawn line around the fingers, in pixels: for anime and other line art. 0 for none." value={look.outline} min={0} max={6} step={0.25} format={(v) => (v ? `${v}px` : 'none')} onChange={(outline) => setLook({ outline })} />
         <SliderField label="Roundness" value={look.shading} min={0} max={1} step={0.05} format={pct} onChange={(shading) => setLook({ shading })} />
         <SliderField label="Surface light" hint="How much of the hand's own light and shadow shows on the drawn fingers." value={look.surface} min={0} max={1} step={0.05} format={pct} onChange={(surface) => setLook({ surface })} />

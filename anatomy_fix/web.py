@@ -107,7 +107,7 @@ def clean_job(given):
         if isinstance(bone, dict):
             pts = _points(bone.get("points"), 2)
             if pts:
-                preset = bone.get("preset") if bone.get("preset") in ("finger", "toe") else "finger"
+                preset = bone.get("preset") if bone.get("preset") in ("finger", "toe", "limb") else "finger"
                 job["bones"].append({"points": pts, "width": _number(bone.get("width"), 20.0, LIMITS["width"]),
                                      "preset": preset})
     for crease in given.get("creases") or []:
@@ -187,6 +187,7 @@ def load_settings():
         data = {}
     data = data if isinstance(data, dict) else {}
     job = clean_job({"look": data.get("look"), "levels": data.get("levels")})
+    job["look"].pop("color", None)  # a color belongs to one picture, not to the user's habits
     model = clean_model(data.get("model"))
     for key in ("prompt", "negative"):
         model.pop(key, None)  # these belong to the picture, not to the user's habits
@@ -197,6 +198,7 @@ def save_settings(given):
     # type: (Any) -> Dict[str, Any]
     given = given if isinstance(given, dict) else {}
     job = clean_job({"look": given.get("look"), "levels": given.get("levels")})
+    job["look"].pop("color", None)
     model = clean_model(given.get("model"))
     for key in ("prompt", "negative"):
         model.pop(key, None)
