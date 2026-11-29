@@ -2,7 +2,9 @@
 
 ADetailer finds an area by itself and regenerates it. Anatomy Fix does the opposite: you mark the spot and say what should be there, and the model only blends it in.
 
-> **Status: in development, not released.** Bones (fingers, toes, limbs with a joint), Erase (small and large), Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Guide (ControlNet: depth, skeleton, outline), the 3D hand and foot, Variants by tip count, eye symmetry and likeness of copies, and the editor work in reForge and in ComfyUI; tested on anime pictures only. See [ROADMAP.md](ROADMAP.md).
+> **Version 0.1.0, the first release.** Bones (fingers, toes, limbs with a joint), Erase (small and large), Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Guide (ControlNet: depth, skeleton, outline), the 3D hand and foot, and Variants ranked by tip count, eye symmetry or likeness of copies. Checked on reForge and ComfyUI with anime pictures; see [Known limitations](#known-limitations) and [ROADMAP.md](ROADMAP.md).
+
+![Four fixes, before and after: six fingers, a missing finger, a misshapen button, teeth](docs/images/hero.jpg)
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
@@ -69,6 +71,8 @@ git clone https://github.com/KazeKaze93/sd-anatomy-fix extensions/sd-anatomy-fix
 ```
 
 Restart the WebUI. A hand icon appears in the row of tools under Generate, and a ✋ button under the gallery: both open the editor on the image the gallery shows. **To gallery** puts the chosen variant back, **Save** saves it the way the WebUI saves its own images. The Guide uses the ControlNet built into Forge and reForge and its models in `models/ControlNet`; a union model (xinsir promax) covers depth, skeleton and outline.
+
+![The editor: one bone stroke over the place of a missing finger](docs/images/editor.jpg)
 
 **ComfyUI.** Clone into `custom_nodes/` and restart. Add **Anatomy Fix** (image/postprocessing) after VAE Decode and connect the image, the checkpoint's model, CLIP and VAE, the prompt the picture was made with, and, for a Guide, a ControlNet. Queue the workflow once, so the node has the image; then **Open editor** on the node, mark what to fix and close it. The editor keeps everything in the node: queue the workflow again and the node runs the passes. It returns the variants best first, the draft, and the mask of the worked area.
 
