@@ -13,6 +13,8 @@ The editor sends a plain description (a dict, as JSON):
       "gaze":    [0, 0],
       "mouths":  [{"left": [x, y], "right": [x, y], "upper": [x, y], "lower": [x, y],
                    "top": 0.45, "bottom": 0, "gaps": 0}, ...],
+      "models":  [{"kind": "hand", "line": [[x, y], [x, y]], "thumb": "left", "pose": "open",
+                   "curl": [0, 0, 0, 0, 0], "spread": 1, "yaw": 0, "pitch": 0}, ...],
       "guide":   {"kind": "depth", "weight": 0.6, "end": 0.6, "model": ""},
       "look":    {"outline": 0, "shading": 0.6, "surface": 0.5, "depth": 0.5, "lash": 0.3,
                   "color": null},
@@ -31,6 +33,9 @@ eyes     eyes set by their corners and iris. Those with "redraw" are drawn from 
 gaze     where the redrawn irises look, in iris radii (x, y), all moved together
 mouths   open mouths set by their corners and a point on each lip's inner edge; their
          teeth are drawn from the Template
+models   3D hands and feet (model3d.py), placed by a line from the wrist to the middle
+         fingertip (heel to the second toe), posed, turned; drawn as the draft and, with a
+         guide, as its depth, skeleton or outline
 guide    a ControlNet guide drawn from the same marks (guide.py): depth, skeleton or
          outline; null or no "kind" for none. "model" names the host's ControlNet model
 
@@ -47,6 +52,7 @@ from . import bones as B
 from . import donor as D
 from . import eye as EY
 from . import guide as GU
+from . import model3d as M3
 from . import passes as P
 from . import split as SP
 from . import teeth as TE
@@ -91,7 +97,8 @@ class Built(object):
               gaze applied), for the symmetry check
     """
 
-    def __init__(self, draft, levels, erased, mask, bones, skin, width, eyes=None, donors=None, guide=None):
+    def __init__(self, draft, levels, erased, mask, bones, skin, width, eyes=None, donors=None, guide=None,
+                 models=None):
         self.draft = draft
         self.levels = levels
         self.erased = erased
@@ -102,6 +109,7 @@ class Built(object):
         self.eyes = eyes or []
         self.donors = donors or []  # (source mask, from line, to line, mirror)
         self.guide = guide  # a passes.Guide, or None
+        self.models = models or []  # model3d.Model
 
     def plan(self):
         return P.plan(self.levels, self.erased, guide=self.guide)
@@ -150,8 +158,8 @@ def run(source, built, inpaint, count=4, seed=1, prompt="", background="", negat
     done by the host or with passes.crop / passes.paste. A pass with a guide passes it as
     the keyword `guide`. One pass's result is the next pass's input.
     `background` is the prompt of a background pass (what lies behind the erased place);
-    empty leaves the pass without a prompt: the model goes on with what lies around the
-    place. (The main prompt there drew what it names, a whole person, into the erased spot.)
+    empty gives it a plain "background, scenery" prompt. (The main prompt there drew what it
+    names, a whole person, into the erased spot; no prompt at all drew skin-colored blobs.)
     stop() -> bool is asked between variants, to end a run early.
 
     Returns the variants, the best judged first (tip count, or eye symmetry); with nothing
@@ -166,7 +174,7 @@ def run(source, built, inpaint, count=4, seed=1, prompt="", background="", negat
         image = built.draft
         this_seed = int(seed) + n
         for one in plan:
-            text = background if one.role == "background" else prompt
+            text = (background or P.PLAIN_BACKGROUND) if one.role == "background" else prompt
             if one.guide is not None:
                 image = inpaint(image, one.area, text, P.negative_for(one, negative), one.strength, this_seed,
                                 guide=one.guide)
@@ -217,6 +225,16 @@ def _eyes(job):
     return out
 
 
+def _models(job):
+    out = []
+    for item in job.get("models") or []:
+        try:
+            out.append(M3.hand_from_dict(item))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def _mouths(job):
     out = []
     for item in job.get("mouths") or []:
@@ -246,6 +264,7 @@ def build(rgb, job):
     image = rgb
     skin = None
     width = None
+    models = _models(job)
 
     if bones:
         skin = tuple(int(v) for v in (color or B.hand_color(rgb, bones, mask if mask.any() else None)))
@@ -255,7 +274,7 @@ def build(rgb, job):
         maps.append(B.strength_map(shape, bones, mask if mask.any() else None, levels_of["drawn"],
                                    levels_of["erased"]))
         erased = B.erased_area(shape, bones, mask if mask.any() else None)
-    elif mask.any():
+    elif mask.any() and not models:
         # Erase alone: the brushed area is painted over and handed to a background pass.
         image = erase(rgb, mask)
         level = np.zeros(shape[:2], np.float32)
@@ -264,6 +283,26 @@ def build(rgb, job):
         erased = mask.copy()
     else:
         erased = np.zeros(shape[:2], bool)
+
+    rendered = None
+    if models:
+        use_mask = mask if mask.any() else None
+        if bones:
+            use_mask = None  # the bones' pass painted the mask over already
+        image, rendered = M3.draft(image, models, use_mask, color, float(look["outline"]))
+        width3d = float(np.median([m.width() for m in models]))
+        r3 = int(max(2, round(0.35 * width3d)))
+        near = cv2.dilate(rendered["silhouette"].astype(np.uint8),
+                          cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r3 + 1,) * 2)) > 0
+        level = np.zeros(shape[:2], np.float32)
+        if mask.any() and not bones:
+            level[mask] = levels_of["erased"]
+        level[near] = levels_of["drawn"]
+        maps.append(cv2.GaussianBlur(level, (0, 0), max(1.0, 0.15 * width3d)))
+        if not bones:
+            erased = (mask & ~near) if mask.any() else np.zeros(shape[:2], bool)
+        else:
+            erased &= ~near
 
     eyes = _eyes(job)
     drawn_eyes = [e for e, redraw in eyes if redraw]
@@ -311,8 +350,8 @@ def build(rgb, job):
         use_mask = mask if mask.any() else None
         hand = GU.hand_mask(rgb, bones, use_mask) if (bones and wanted["kind"] == "depth") else None
         picture = GU.render(wanted["kind"], shape, bones, drawn_eyes_now, mouths, picture=rgb,
-                            keep=levels > 0.02, hand=hand)
+                            keep=levels > 0.02, hand=hand, models=models, rendered=rendered)
         if picture is not None:
             guide = P.Guide(picture, wanted["kind"], float(wanted.get("weight", 0.6)),
                             float(wanted.get("end", 0.6)), str(wanted.get("model") or ""))
-    return Built(image, levels, erased, mask, bones, skin, width, [e for e, _ in eyes], donors, guide)
+    return Built(image, levels, erased, mask, bones, skin, width, [e for e, _ in eyes], donors, guide, models)

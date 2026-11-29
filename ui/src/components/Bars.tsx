@@ -1,4 +1,4 @@
-import { Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, ScanEye, Scissors, Smile, Spline, Trash2, Undo2, Waypoints, X } from 'lucide-react'
+import { Box, Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, ScanEye, Scissors, Smile, Spline, Trash2, Undo2, Waypoints, X } from 'lucide-react'
 
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
@@ -28,6 +28,7 @@ export const TOOLS: { id: ToolId; label: string; key: string; icon: React.ReactN
   { id: 'donor', label: 'Donor: copy a good fragment over a bad one', key: 'KeyD', icon: <Copy /> },
   { id: 'eye', label: 'Eye: redraw an eye from its corners and iris', key: 'KeyE', icon: <ScanEye /> },
   { id: 'teeth', label: 'Teeth: redraw the teeth of an open mouth', key: 'KeyT', icon: <Smile /> },
+  { id: 'model', label: '3D: a posed hand or foot laid over the picture', key: 'KeyR', icon: <Box /> },
   { id: 'move', label: 'Move: drag handles, select, pan', key: 'KeyV', icon: <Move /> },
 ]
 
