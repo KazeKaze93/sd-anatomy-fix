@@ -7,6 +7,7 @@ import type {
   CreaseItem,
   DonorItem,
   DraftInfo,
+  EyeItem,
   Job,
   Levels,
   Line,
@@ -29,12 +30,13 @@ export interface Marks {
   bones: BoneItem[]
   creases: CreaseItem[]
   donors: DonorItem[]
+  eyes: EyeItem[]
 }
 
-const EMPTY: Marks = { mask: [], bones: [], creases: [], donors: [] }
+const EMPTY: Marks = { mask: [], bones: [], creases: [], donors: [], eyes: [] }
 
-const LOOK: Look = { outline: 0, shading: 0.6, surface: 0.5, depth: 0.5 }
-const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.55 }
+const LOOK: Look = { outline: 0, shading: 0.6, surface: 0.5, depth: 0.5, lash: 0.3 }
+const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.55, eye: 0.5 }
 const MODEL: Model = { steps: 28, cfg: 5, sampler: 'Euler a', resolution: 1024, padding: 48, blur: 6, count: 4, seed: -1 }
 const TOOLS: ToolSettings = {
   brush: 40,
@@ -66,6 +68,8 @@ interface State {
   levels: Levels
   model: Model
   prompts: Prompts
+  /** Where the redrawn irises look, in iris radii. */
+  gaze: [number, number]
 
   draft: DraftInfo | null
   showing: Showing
@@ -96,6 +100,7 @@ export const useStore = create<State>(() => ({
   levels: LEVELS,
   model: MODEL,
   prompts: { prompt: '', background: '', negative: '' },
+  gaze: [0, 0],
 
   draft: null,
   showing: 'image',
@@ -113,7 +118,7 @@ function fail(error: unknown) {
 
 // ---------------------------------------------------------------- the job
 
-export function jobOf(marks: Marks, look: Look, levels: Levels): Job {
+export function jobOf(marks: Marks, look: Look, levels: Levels, gaze: [number, number] = [0, 0]): Job {
   return {
     mask: marks.mask,
     bones: marks.bones.map(({ points, width, preset }) => ({ points, width, preset })),
@@ -121,18 +126,20 @@ export function jobOf(marks: Marks, look: Look, levels: Levels): Job {
     donors: marks.donors
       .filter((d) => d.source.length >= 3 && d.from && d.to)
       .map((d) => ({ source: d.source, from: d.from as Line, to: d.to as Line, mirror: d.mirror })),
+    eyes: marks.eyes.map(({ id: _id, ...eye }) => eye),
+    gaze,
     look,
     levels,
   }
 }
 
 export function currentJob(): Job {
-  const { marks, look, levels } = get()
-  return jobOf(marks, look, levels)
+  const { marks, look, levels, gaze } = get()
+  return jobOf(marks, look, levels, gaze)
 }
 
 export function isEmpty(marks: Marks) {
-  return !marks.mask.length && !marks.bones.length && !marks.creases.length && !marks.donors.length
+  return !marks.mask.length && !marks.bones.length && !marks.creases.length && !marks.donors.length && !marks.eyes.length
 }
 
 /** Change the marks, keeping the old ones for Undo. */
@@ -186,6 +193,7 @@ export function removeSelected() {
     bones: m.bones.filter((b) => b.id !== id),
     creases: m.creases.filter((c) => c.id !== id),
     donors: m.donors.filter((d) => d.id !== id),
+    eyes: m.eyes.filter((e) => e.id !== id),
   }))
   set({ selected: null })
 }
@@ -208,6 +216,16 @@ export function setLevels(change: Partial<Levels>) {
   set({ levels: { ...get().levels, ...change } })
   schedulePreview()
   persist()
+}
+
+export function setGaze(gaze: [number, number]) {
+  set({ gaze })
+  schedulePreview()
+}
+
+/** Change one eye: whether it is redrawn, how far its lids cover the iris, its size. */
+export function setEye(id: string, change: Partial<EyeItem>) {
+  edit((m) => ({ ...m, eyes: m.eyes.map((e) => (e.id === id ? { ...e, ...change } : e)) }))
 }
 
 export function setModel(change: Partial<Model>) {
@@ -342,6 +360,7 @@ function opened_(session: SessionInfo) {
     run: null,
     seed: null,
     showing: 'image',
+    gaze: [0, 0],
     prompts: { ...get().prompts, prompt: session.prompt, negative: session.negative },
   })
 }

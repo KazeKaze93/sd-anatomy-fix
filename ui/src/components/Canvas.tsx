@@ -11,7 +11,8 @@ import {
   useStore,
   type Marks,
 } from '@/store'
-import type { DonorItem, Line, Point } from '@/types'
+import { eyeFrom, lids, radiusHandle } from '@/eyes'
+import type { DonorItem, EyeItem, Line, Point } from '@/types'
 
 interface View {
   scale: number
@@ -22,7 +23,7 @@ interface View {
 /** What a dragged handle stands for: an item, which of its point lists, which point. */
 interface Grip {
   id: string
-  list: 'points' | 'from' | 'to' | 'source'
+  list: 'points' | 'from' | 'to' | 'source' | 'inner' | 'outer' | 'iris' | 'radius'
   index: number
 }
 
@@ -77,10 +78,41 @@ export function pendingDonor(marks: Marks): DonorItem | undefined {
   return last && (!last.from || !last.to) ? last : undefined
 }
 
+/** Where a handle starts from. */
+function gripPoint(marks: Marks, grip: Grip): Point | null {
+  const eye = marks.eyes.find((e) => e.id === grip.id)
+  if (eye) {
+    if (grip.list === 'radius') return radiusHandle(eye)
+    if (grip.list === 'inner' || grip.list === 'outer' || grip.list === 'iris') return eye[grip.list]
+    return null
+  }
+  const item =
+    marks.bones.find((b) => b.id === grip.id) ??
+    marks.creases.find((c) => c.id === grip.id) ??
+    marks.donors.find((d) => d.id === grip.id)
+  if (!item) return null
+  const list = (item as unknown as Record<string, Point[] | null>)[grip.list]
+  return list ? list[grip.index] : null
+}
+
+function moveEye(eye: EyeItem, grip: Grip, to: Point): EyeItem {
+  if (grip.list === 'radius') {
+    const radius = Math.max(1, Math.round(Math.hypot(to[0] - eye.iris[0], to[1] - eye.iris[1]) * 10) / 10)
+    return { ...eye, radius }
+  }
+  if (grip.list === 'iris') return { ...eye, iris: to }
+  if (grip.list === 'inner' || grip.list === 'outer') {
+    const moved = { ...eye, [grip.list]: to }
+    return Math.hypot(moved.outer[0] - moved.inner[0], moved.outer[1] - moved.inner[1]) < 2 ? eye : moved
+  }
+  return eye
+}
+
 function movePoint(marks: Marks, grip: Grip, to: Point): Marks {
   const put = (list: Point[]) => list.map((p, i) => (i === grip.index ? to : p))
   return {
     ...marks,
+    eyes: marks.eyes.map((e) => (e.id === grip.id ? moveEye(e, grip, to) : e)),
     bones: marks.bones.map((b) => (b.id === grip.id ? { ...b, points: put(b.points) } : b)),
     creases: marks.creases.map((c) => (c.id === grip.id ? { ...c, points: put(c.points) } : c)),
     donors: marks.donors.map((d) => {
@@ -98,6 +130,11 @@ function hint(tool: string, marks: Marks, canRun: boolean): string {
   if (tool === 'bones') return 'Drag from the base of each finger to its tip: one stroke per finger.'
   if (tool === 'fan') return 'Drag from the wrist to the tip of the middle finger (heel to second toe for a foot).'
   if (tool === 'split') return 'Drag along where two fused fingers should part, from the web towards the tips.'
+  if (tool === 'eye') {
+    return marks.eyes.length
+      ? 'Drag from the inner corner (by the nose) to the outer one. Move adjusts the iris; the panel says which eye is the healthy one.'
+      : 'Drag from the inner corner of the eye (by the nose) to its outer corner.'
+  }
   if (tool === 'donor') {
     const d = pendingDonor(marks)
     if (!d) return 'Outline a good fragment to copy (a finger, a button, an earring).'
@@ -192,16 +229,11 @@ export function Canvas() {
     if (event.button !== 0 || tool !== 'move') return
     event.stopPropagation()
     capture(box.current, event.pointerId)
-    const item =
-      marks.bones.find((b) => b.id === grip.id) ??
-      marks.creases.find((c) => c.id === grip.id) ??
-      marks.donors.find((d) => d.id === grip.id)
-    if (!item) return
-    const list = (item as unknown as Record<string, Point[] | null>)[grip.list]
-    if (!list) return
+    const origin = gripPoint(marks, grip)
+    if (!origin) return
     beginEdit()
     useStore.setState({ selected: grip.id })
-    gesture.current = { kind: 'handle', grip, start: imagePoint(event), origin: list[grip.index] }
+    gesture.current = { kind: 'handle', grip, start: imagePoint(event), origin }
   }
 
   const select = (id: string, event: React.PointerEvent) => {
@@ -271,6 +303,12 @@ export function Canvas() {
       useStore.setState({ selected: bone.id })
     } else if (tool === 'fan') {
       void addFan(ends)
+    } else if (tool === 'eye') {
+      // The first eye placed is the one to redraw; the next is taken for the healthy one.
+      const redraw = !useStore.getState().marks.eyes.some((e) => e.redraw)
+      const eye = eyeFrom(ends[0], ends[1], newId(), redraw)
+      edit((m) => ({ ...m, eyes: [...m.eyes, eye] }))
+      useStore.setState({ selected: eye.id })
     } else if (tool === 'split') {
       const crease = { id: newId(), points: simplify(points, tools.width / 3), width: tools.width }
       edit((m) => ({ ...m, creases: [...m.creases, crease] }))
@@ -390,6 +428,20 @@ export function Canvas() {
               </g>
             ))}
 
+            {marks.eyes.map((e) => {
+              const [upper, lower] = lids(e)
+              const path = [...upper, ...lower.slice().reverse()].map((p) => p.join(',')).join(' ')
+              const color = e.redraw ? 'hsl(var(--chosen))' : 'hsl(195 90% 55%)'
+              const on = e.id === selected
+              return (
+                <g key={e.id} onPointerDown={(ev) => select(e.id, ev)}>
+                  <polygon points={path} fill={e.redraw ? 'hsl(var(--chosen) / 0.12)' : 'none'} stroke={color} strokeWidth={thin * (on ? 2 : 1.2)} />
+                  <circle cx={e.iris[0]} cy={e.iris[1]} r={e.radius} fill="none" stroke={color} strokeWidth={thin * (on ? 1.8 : 1)} strokeDasharray={e.redraw ? undefined : `${thin * 3} ${thin * 2}`} />
+                  <circle cx={e.inner[0]} cy={e.inner[1]} r={thin * 2.5} fill={color} />
+                </g>
+              )
+            })}
+
             {live && gesture.current?.kind === 'line' && (
               <polyline
                 points={live.map((p) => p.join(',')).join(' ')}
@@ -405,6 +457,16 @@ export function Canvas() {
               <>
                 {marks.bones.map((b) => b.points.map((p, i) => <Handle key={`${b.id}${i}`} at={p} r={handle} onDown={(e) => grab({ id: b.id, list: 'points', index: i }, e)} />))}
                 {marks.creases.map((c) => c.points.map((p, i) => <Handle key={`${c.id}${i}`} at={p} r={handle} onDown={(e) => grab({ id: c.id, list: 'points', index: i }, e)} />))}
+                {marks.eyes.map((e) =>
+                  (['inner', 'outer', 'iris', 'radius'] as const).map((list) => (
+                    <Handle
+                      key={`${e.id}${list}`}
+                      at={list === 'radius' ? radiusHandle(e) : e[list]}
+                      r={list === 'radius' ? handle * 0.75 : handle}
+                      onDown={(ev) => grab({ id: e.id, list, index: 0 }, ev)}
+                    />
+                  )),
+                )}
                 {marks.donors.map((d) =>
                   (['from', 'to'] as const).map((list) =>
                     (d[list] ?? []).map((p, i) => <Handle key={`${d.id}${list}${i}`} at={p} r={handle} onDown={(e) => grab({ id: d.id, list, index: i }, e)} />),

@@ -2,7 +2,7 @@ import { Play, Square } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Field, Input, Section, Select, SliderField, SwitchField, Textarea, ToggleGroup } from '@/components/ui/controls'
-import { isEmpty, runVariants, setLevels, setLook, setModel, setPrompts, setTools, stopRun, useStore } from '@/store'
+import { isEmpty, runVariants, setEye, setGaze, setLevels, setLook, setModel, setPrompts, setTools, stopRun, useStore } from '@/store'
 import type { Preset } from '@/types'
 
 const pct = (value: number) => `${Math.round(value * 100)}%`
@@ -77,6 +77,9 @@ function ToolSection() {
       </Section>
     )
   }
+  if (tool === 'eye') {
+    return <EyeSection />
+  }
   if (tool === 'donor') {
     return (
       <Section title="Donor">
@@ -88,6 +91,55 @@ function ToolSection() {
   return (
     <Section title="Move">
       <p className="text-xs text-muted-foreground">Drag the round handles. Click a mark to select it; Delete removes it. Drag empty space to pan.</p>
+    </Section>
+  )
+}
+
+function EyeSection() {
+  const eyes = useStore((s) => s.marks.eyes)
+  const selected = useStore((s) => s.selected)
+  const gaze = useStore((s) => s.gaze)
+  const eye = eyes.find((e) => e.id === selected)
+  const redrawn = eyes.filter((e) => e.redraw).length
+  return (
+    <Section title="Eye">
+      {!eyes.length && (
+        <p className="text-xs text-muted-foreground">
+          Drag from the inner corner of the bad eye (by the nose) to its outer corner, then do the same over the healthy eye: its colors are used, and the two are compared to rank the variants.
+        </p>
+      )}
+      {eyes.map((e, i) => (
+        <div key={e.id} className={`flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs ${e.id === selected ? 'bg-secondary' : ''}`}>
+          <button type="button" className="text-left" onClick={() => useStore.setState({ selected: e.id })}>
+            Eye {i + 1}
+          </button>
+          <ToggleGroup
+            value={e.redraw ? 'redraw' : 'healthy'}
+            onValueChange={(v) => setEye(e.id, { redraw: v === 'redraw' })}
+            items={[
+              { value: 'redraw', label: 'Redraw', hint: 'Drawn anew from the Template' },
+              { value: 'healthy', label: 'Healthy', hint: 'Left as it is; its colors are used for the redrawn one' },
+            ]}
+          />
+        </div>
+      ))}
+      {eye && (
+        <>
+          <SliderField label="Iris size" value={eye.radius} min={1} max={150} step={0.5} format={(v) => `${v}px`} onChange={(radius) => setEye(eye.id, { radius })} />
+          <SliderField label="Upper lid over the iris" hint="How much of the iris the upper lid hides." value={eye.cover} min={0} max={0.9} step={0.05} format={pct} onChange={(cover) => setEye(eye.id, { cover })} />
+          <SliderField label="Lower lid over the iris" value={eye.lower} min={0} max={0.9} step={0.05} format={pct} onChange={(lower) => setEye(eye.id, { lower })} />
+        </>
+      )}
+      {redrawn > 0 && (
+        <>
+          <SliderField label="Gaze left / right" hint="Moves the iris of every redrawn eye together, in iris radii. Redraw both eyes to turn the gaze of a face." value={gaze[0]} min={-1.5} max={1.5} step={0.05} format={(v) => v.toFixed(2)} onChange={(x) => setGaze([x, gaze[1]])} />
+          <SliderField label="Gaze up / down" value={gaze[1]} min={-1.5} max={1.5} step={0.05} format={(v) => v.toFixed(2)} onChange={(y) => setGaze([gaze[0], y])} />
+          {(gaze[0] !== 0 || gaze[1] !== 0) && (
+            <Button size="sm" variant="ghost" onClick={() => setGaze([0, 0])}>Reset gaze</Button>
+          )}
+        </>
+      )}
+      <p className="text-xs text-muted-foreground">Mirror copies of a healthy eye: use Donor with Mirror on, lines from inner to outer corner. Works for faces seen from the front; in three-quarter view use the Template.</p>
     </Section>
   )
 }
@@ -145,6 +197,7 @@ function RunSection() {
             </div>
           ))}
           {draft.expected !== null && <div>Variants are sorted by tip count; {draft.expected} expected.</div>}
+          {draft.judge === 'symmetry' && <div>Variants are sorted by how alike the two eyes are.</div>}
         </div>
       )}
       {!options?.canInpaint && <p className="text-xs text-warning">The model pass is not available in this host.</p>}
@@ -173,12 +226,14 @@ function LookSection() {
         <SliderField label="Roundness" value={look.shading} min={0} max={1} step={0.05} format={pct} onChange={(shading) => setLook({ shading })} />
         <SliderField label="Surface light" hint="How much of the hand's own light and shadow shows on the drawn fingers." value={look.surface} min={0} max={1} step={0.05} format={pct} onChange={(surface) => setLook({ surface })} />
         <SliderField label="Crease depth" hint="How dark the Split crease is." value={look.depth} min={0} max={1} step={0.05} format={pct} onChange={(depth) => setLook({ depth })} />
+        <SliderField label="Lashes" hint="Width of the lash line of a drawn eye, in iris radii. 0 for none." value={look.lash} min={0} max={0.6} step={0.02} format={(v) => (v ? v.toFixed(2) : 'none')} onChange={(lash) => setLook({ lash })} />
       </Section>
       <Section title="Strength" defaultOpen={false}>
         <SliderField label="Drawn fingers" hint="Low keeps the count and place you drew; high lets the model redraw more." value={levels.drawn} min={0.1} max={0.9} step={0.05} format={pct} onChange={(drawn) => setLevels({ drawn })} />
         <SliderField label="Erased place" hint="High, so the shape of what was erased does not come back." value={levels.erased} min={0.3} max={1} step={0.05} format={pct} onChange={(erased) => setLevels({ erased })} />
         <SliderField label="Split" value={levels.split} min={0.1} max={0.9} step={0.05} format={pct} onChange={(split) => setLevels({ split })} />
         <SliderField label="Copy" value={levels.copy} min={0.1} max={0.9} step={0.05} format={pct} onChange={(copy) => setLevels({ copy })} />
+        <SliderField label="Eyes" hint="Low keeps the drawn eye's shape and gaze." value={levels.eye} min={0.1} max={0.9} step={0.05} format={pct} onChange={(eye) => setLevels({ eye })} />
       </Section>
     </>
   )

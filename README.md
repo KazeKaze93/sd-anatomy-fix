@@ -2,7 +2,7 @@
 
 ADetailer finds an area by itself and regenerates it. Anatomy Fix does the opposite: you mark the spot and say what should be there, and the model only blends it in.
 
-> **Status: in development, not released.** Bones, Erase, Split, Donor (copy), the fan preset, Variants by tip count and the editor work in reForge; tested on anime pictures only. Eyes, Guide, limbs, 3D and the ComfyUI node are not done yet. See [ROADMAP.md](ROADMAP.md).
+> **Status: in development, not released.** Bones, Erase, Split, Donor (copy and mirror), the fan preset, the eye Template with gaze, Variants by tip count and by eye symmetry, and the editor work in reForge; tested on anime pictures only. Paired details, Guide, limbs, 3D and the ComfyUI node are not done yet. See [ROADMAP.md](ROADMAP.md).
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
@@ -51,6 +51,7 @@ Planned interface behavior:
 ## Known limitations
 
 - **Mirror for eyes works front-facing only.** In three-quarter and profile views the far eye is narrower and smaller; use Template there.
+- **The eye Template is a plain drawn eye.** At the default strength (0.5) the model pass turns it into an eye in the picture's style and keeps its shape, the place of the iris and the gaze; at lower strengths more of the plain drawing stays. The lids and the iris size must be set to match the healthy eye. Name the eye color in the prompt, or the pass may change it. Where a healthy eye exists and the face is seen from the front, Donor with Mirror gives a closer match.
 - **Limbs are the riskiest part.** The area is large, and a rough draft carries clothing folds and perspective poorly. Guide matters most here.
 - **Small areas (tens of pixels) fix poorly** with any approach.
 - **No guarantee.** This raises the odds of a good result. It is not a deterministic edit.

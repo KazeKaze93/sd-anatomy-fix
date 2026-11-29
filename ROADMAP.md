@@ -8,7 +8,7 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 - [x] **1. Bones prototype** (preset "finger"), no interface, on 2-3 images. It answers the main open question: how rough can the draft be for the model to turn it into a hand at denoise 0.4-0.5? The risk is higher on realism and lower on anime.
 - [x] **2. Core for fingers and toes:** mask, Bones, Erase (small), Split, Donor (copy), model pass, Variants with tip count.
 - [x] **3. Editor.**
-- [ ] **4. Eyes:** Donor (mirror), Template (eye), gaze direction, Variants by symmetry.
+- [x] **4. Eyes:** Donor (mirror), Template (eye), gaze direction, Variants by symmetry.
 - [ ] **5. Paired details, teeth, ears, feet:** on the same Donor and Template.
 - [ ] **6. Guide** (ControlNet).
 - [ ] **7. Limbs:** Bones with a joint, Erase (large).
@@ -53,14 +53,14 @@ Separates fused parts. No dependencies.
 A good fragment from the same image replaces the bad one, matched in size and tilt. No dependencies.
 
 - [x] Copy (2)
-- [ ] Mirror: front-facing eyes and paired details (4, 5)
+- [x] Mirror: front-facing eyes and paired details (4, 5); checked on eyes, paired details are stage 5
 
 ### Template
 
 Drawn from points. No dependencies.
 
-- [ ] Eye: two corners and the iris circle; iris, pupil and highlight colored from the healthy eye (4)
-- [ ] Gaze direction handle: shifts the irises of both eyes together (4)
+- [x] Eye: two corners and the iris circle; iris, pupil and highlight colored from the healthy eye (4)
+- [x] Gaze direction handle: shifts the irises of both eyes together (4)
 
 ### Guide
 
@@ -83,7 +83,7 @@ A 3D model with ready poses and bendable joints placed over the image; depth and
 N results per run, sorted without neural networks. A hint, not a judge. No dependencies.
 
 - [x] Tip count: skin in the mask by color, skeleton of the blob, end points compared with the number of strokes (2)
-- [ ] Symmetry: one eye mirrored and compared with the other (4)
+- [x] Symmetry: one eye mirrored and compared with the other (4)
 
 ## Interface
 

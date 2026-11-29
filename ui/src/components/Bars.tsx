@@ -1,4 +1,4 @@
-import { Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, Scissors, Spline, Trash2, Undo2, X } from 'lucide-react'
+import { Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, ScanEye, Scissors, Spline, Trash2, Undo2, X } from 'lucide-react'
 
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
@@ -26,6 +26,7 @@ export const TOOLS: { id: ToolId; label: string; key: string; icon: React.ReactN
   { id: 'fan', label: 'Fan of five: a whole hand or foot from one line', key: 'KeyF', icon: <Hand /> },
   { id: 'split', label: 'Split: part two fused fingers', key: 'KeyS', icon: <Scissors /> },
   { id: 'donor', label: 'Donor: copy a good fragment over a bad one', key: 'KeyD', icon: <Copy /> },
+  { id: 'eye', label: 'Eye: redraw an eye from its corners and iris', key: 'KeyE', icon: <ScanEye /> },
   { id: 'move', label: 'Move: drag handles, select, pan', key: 'KeyV', icon: <Move /> },
 ]
 
@@ -119,6 +120,11 @@ export function VariantStrip() {
   const seed = useStore((s) => s.seed)
   if (!session || !run?.run) return null
   const expected = run.expected
+  const variants = run.variants ?? []
+  const bestShape = variants.reduce<number | null>(
+    (best, v) => (v.asymmetry === null ? best : best === null ? v.asymmetry : Math.min(best, v.asymmetry)),
+    null,
+  )
   const waiting = Math.max(0, (run.count ?? 0) - (run.made ?? 0))
   return (
     <div className="flex h-36 shrink-0 items-stretch gap-2 overflow-x-auto border-t bg-background p-2">
@@ -136,6 +142,17 @@ export function VariantStrip() {
           >
             <img src={api.imageUrl(session.session, `variant-${variant.seed}`, variant.seed)} alt="" className="h-full w-auto" />
             <span className="absolute left-1 top-1 rounded bg-background/85 px-1.5 text-[11px] tabular-nums">{variant.seed}</span>
+            {variant.asymmetry !== null && (
+              <span
+                className={cn(
+                  'absolute bottom-1 left-1 rounded px-1.5 text-[11px] font-medium tabular-nums',
+                  variant.asymmetry === bestShape ? 'bg-chosen text-black' : 'bg-background/85',
+                )}
+                title="How unlike the two eyes are (0: twins). A hint, not a judge."
+              >
+                {variant.asymmetry.toFixed(2)}
+              </span>
+            )}
             {variant.tips !== null && (
               <span
                 className={cn('absolute bottom-1 left-1 rounded px-1.5 text-[11px] font-medium', right ? 'bg-chosen text-black' : 'bg-warning text-black')}
