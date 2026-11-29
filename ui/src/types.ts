@@ -36,11 +36,27 @@ export interface DonorItem {
   mirror: boolean
 }
 
+export interface EyeItem {
+  id: string
+  /** The corner by the nose. */
+  inner: Point
+  outer: Point
+  /** The middle of the iris. */
+  iris: Point
+  radius: number
+  /** How much of the iris the upper and the lower lid hide, in radii. */
+  cover: number
+  lower: number
+  /** Drawn from the Template; false: the healthy eye the colors are taken from. */
+  redraw: boolean
+}
+
 export interface Look {
   outline: number
   shading: number
   surface: number
   depth: number
+  lash: number
 }
 
 export interface Levels {
@@ -49,6 +65,7 @@ export interface Levels {
   split: number
   copy: number
   edge: number
+  eye: number
 }
 
 export interface Model {
@@ -74,6 +91,8 @@ export interface Job {
   bones: Omit<BoneItem, 'id'>[]
   creases: Omit<CreaseItem, 'id'>[]
   donors: { source: Point[]; from: Line; to: Line; mirror: boolean }[]
+  eyes: Omit<EyeItem, 'id'>[]
+  gaze: [number, number]
   look: Look
   levels: Levels
 }
@@ -114,12 +133,16 @@ export interface DraftInfo {
   version: number
   plan: PlannedPass[]
   expected: number | null
+  /** How the variants will be ranked: by tip count, by the symmetry of two eyes, or not. */
+  judge: 'tips' | 'symmetry' | null
 }
 
 export interface VariantRow {
   seed: number
   tips: number | null
   score: number
+  /** How unlike the two eyes are: 0 for twins. */
+  asymmetry: number | null
 }
 
 export interface RunState {
@@ -133,7 +156,7 @@ export interface RunState {
   variants?: VariantRow[]
 }
 
-export type ToolId = 'mask' | 'bones' | 'fan' | 'split' | 'donor' | 'move'
+export type ToolId = 'mask' | 'bones' | 'fan' | 'split' | 'donor' | 'eye' | 'move'
 
 export interface ToolSettings {
   brush: number

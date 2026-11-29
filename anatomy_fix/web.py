@@ -49,9 +49,10 @@ MODEL_DEFAULTS = {
 LIMITS = {
     "steps": (4, 80), "cfg": (1.0, 15.0), "resolution": (512, 1536), "padding": (8, 256), "blur": (0, 32),
     "count": (1, 12), "seed": (-1, 2 ** 31 - 1),
-    "outline": (0.0, 6.0), "shading": (0.0, 1.0), "surface": (0.0, 1.0), "depth": (0.0, 1.0),
+    "outline": (0.0, 6.0), "shading": (0.0, 1.0), "surface": (0.0, 1.0), "depth": (0.0, 1.0), "lash": (0.0, 0.6),
     "drawn": (0.1, 0.9), "erased": (0.3, 1.0), "split": (0.1, 0.9), "copy": (0.1, 0.9), "edge": (0.1, 0.9),
-    "width": (1.0, 600.0),
+    "eye": (0.1, 0.9), "width": (1.0, 600.0), "radius": (1.0, 400.0), "cover": (0.0, 0.9), "lower": (0.0, 0.9),
+    "gaze": (-1.5, 1.5),
 }
 
 _lock = threading.Lock()
@@ -92,7 +93,8 @@ def clean_job(given):
     """The job as the page sent it, with anything malformed left out and numbers kept in
     their limits."""
     given = given if isinstance(given, dict) else {}
-    job = {"mask": [], "bones": [], "creases": [], "donors": [], "look": {}, "levels": {}}
+    job = {"mask": [], "bones": [], "creases": [], "donors": [], "eyes": [], "gaze": [0.0, 0.0], "look": {},
+           "levels": {}}
     for stroke in given.get("mask") or []:
         if isinstance(stroke, dict):
             pts = _points(stroke.get("points"))
@@ -118,8 +120,22 @@ def clean_job(given):
             if source and start and end:
                 job["donors"].append({"source": source, "from": start[:2], "to": end[:2],
                                       "mirror": bool(donor.get("mirror"))})
+    for item in given.get("eyes") or []:
+        if not isinstance(item, dict):
+            continue
+        corners = _points([item.get("inner"), item.get("outer"), item.get("iris")], 3)
+        if not corners or corners[0] == corners[1]:
+            continue
+        job["eyes"].append({"inner": corners[0], "outer": corners[1], "iris": corners[2],
+                            "radius": _number(item.get("radius"), 10.0, LIMITS["radius"]),
+                            "cover": _number(item.get("cover"), 0.45, LIMITS["cover"]),
+                            "lower": _number(item.get("lower"), 0.25, LIMITS["lower"]),
+                            "redraw": bool(item.get("redraw", True))})
+    gaze = given.get("gaze")
+    if isinstance(gaze, list) and len(gaze) == 2:
+        job["gaze"] = [_number(gaze[0], 0.0, LIMITS["gaze"]), _number(gaze[1], 0.0, LIMITS["gaze"])]
     look = given.get("look") if isinstance(given.get("look"), dict) else {}
-    for key in ("outline", "shading", "surface", "depth"):
+    for key in ("outline", "shading", "surface", "depth", "lash"):
         job["look"][key] = _number(look.get(key), J.LOOK[key], LIMITS[key])
     color = look.get("color")
     if isinstance(color, list) and len(color) == 3:
@@ -409,9 +425,10 @@ def answer_draft(body):
         built = session.build(job)
         session.version += 1
         version = session.version
-    counting = built.counting(session.rgb) if built.bones else None
+    counting = built.counting(session.rgb)
     return 200, {"version": version, "plan": _plan_payload(built),
-                 "expected": counting["expected"] if counting else None}
+                 "expected": counting["expected"] if counting and counting["kind"] == "tips" else None,
+                 "judge": counting["kind"] if counting else None}
 
 
 def answer_fan(body):
@@ -435,7 +452,8 @@ def answer_fan(body):
 
 def _variant_rows(run):
     with _lock:
-        return [{"seed": v.seed, "tips": v.tips, "score": v.score} for v in run.variants]
+        return [{"seed": v.seed, "tips": v.tips, "score": round(v.score, 4),
+                 "asymmetry": None if v.asymmetry is None else round(v.asymmetry, 4)} for v in run.variants]
 
 
 def run_state(session):
@@ -463,8 +481,8 @@ def answer_run(body, host):
         return 400, {"error": "Nothing to do yet: paint a mask or place a tool first."}
     seed = model["seed"] if model["seed"] >= 0 else int(np.random.randint(0, 2 ** 31 - 1 - model["count"]))
     run = Run(model["count"])
-    counting = built.counting(session.rgb) if built.bones else None
-    run.expected = counting["expected"] if counting else None
+    counting = built.counting(session.rgb)
+    run.expected = counting["expected"] if counting and counting["kind"] == "tips" else None
     session.run = run
     session.result = None
     session.png.pop("result", None)
