@@ -4,7 +4,7 @@ ADetailer finds an area by itself and regenerates it. Anatomy Fix does the oppos
 
 > **Version 0.2.0.** New: Soft edges (the pass repaints each pixel by the strength map: soft inpainting in the A1111 family, Differential Diffusion in ComfyUI) and the **Anatomy Fix Draft** node for a pass of your own. Since 0.1.0: Bones (fingers, toes, limbs with a joint), Erase (small and large), Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Guide (ControlNet: depth, skeleton, outline), the 3D hand and foot, and Variants ranked by tip count, eye symmetry or likeness of copies. Checked on reForge and ComfyUI with anime pictures; see [Known limitations](#known-limitations) and [ROADMAP.md](ROADMAP.md).
 
-![Fixes, before and after: six fingers, a misshapen button, teeth](docs/images/hero.jpg)
+![Fixes, before and after: a misshapen button, teeth](docs/images/hero.jpg)
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
