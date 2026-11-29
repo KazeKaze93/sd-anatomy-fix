@@ -76,7 +76,9 @@ Restart the WebUI. A hand icon appears in the row of tools under Generate, and a
 
 ![The editor: one bone stroke over the place of a missing finger](docs/images/editor.jpg)
 
-**ComfyUI.** Clone into `custom_nodes/` and restart. Add **Anatomy Fix** (image/postprocessing) after VAE Decode and connect the image, the checkpoint's model, CLIP and VAE, the prompt the picture was made with, and, for a Guide, a ControlNet. Queue the workflow once, so the node has the image; then **Open editor** on the node, mark what to fix and close it. The editor keeps everything in the node: queue the workflow again and the node runs the passes. It returns the variants best first, the draft, and the mask of the worked area.
+**ComfyUI.** Clone into `custom_nodes/` and restart. Add **Anatomy Fix** (image/postprocessing) after VAE Decode and connect the image, the checkpoint's model, CLIP and VAE, the prompt the picture was made with, and, for a Guide, a ControlNet. Queue the workflow once, so the node has the image; then **Open editor** on the node, mark what to fix and close it. The editor keeps everything in the node: queue the workflow again and the node runs the passes. It returns the variants best first, the draft, and the mask of the worked area. Turn on **differential_diffusion** and each pixel is repainted as strongly as the strength map says, so the drawn parts fade into the picture at their edges.
+
+To use an inpaint model or a detailer of your own, add **Anatomy Fix Draft** instead: it opens the same editor and runs no pass. It returns the draft, the mask, and the strength map (how strongly each pixel may be repainted), which works as the mask of a Differential Diffusion pass at a denoise of 1.0.
 
 ## Hosts and stack
 

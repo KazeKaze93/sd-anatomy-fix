@@ -274,7 +274,7 @@ function RunSection() {
           </div>
         )}
         <p className="text-xs text-muted-foreground">
-          The node runs these passes with the workflow's model, its prompt, background and sampler settings. Close the editor and queue the workflow: what you set here is kept in the node.
+          Anatomy Fix runs these passes with the workflow's model, its prompt, background and sampler settings; Anatomy Fix Draft gives the draft, the mask and the strength map to a pass of your own. Close the editor and queue the workflow: what you set here is kept in the node.
         </p>
       </Section>
     )
