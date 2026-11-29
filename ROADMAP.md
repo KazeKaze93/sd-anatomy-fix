@@ -12,7 +12,7 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 - [x] **5. Paired details, teeth, ears, feet:** on the same Donor and Template. Feet use the toe preset and the foot fan of Bones; ears and paired details use Donor with Mirror or Copy again; teeth have a Template of their own.
 - [x] **6. Guide** (ControlNet).
 - [x] **7. Limbs:** Bones with a joint, Erase (large).
-- [ ] **8. 3D** (the most expensive, last).
+- [x] **8. 3D** (the most expensive, last).
 - [ ] **9. ComfyUI node, documentation, release.**
 
 ## Pipeline
@@ -76,8 +76,8 @@ The same Bones and Template drafts rendered as a ControlNet guide. Needs Control
 
 A 3D model with ready poses and bendable joints placed over the image; depth and outline are taken from it. Needs ControlNet and 3D in the editor.
 
-- [ ] Hand (8)
-- [ ] Foot (8)
+- [x] Hand (8)
+- [x] Foot (8)
 - [ ] Mannequin (later)
 
 ### Variants

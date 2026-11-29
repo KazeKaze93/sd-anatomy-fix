@@ -143,6 +143,21 @@ def clean_job(given):
                               "top": _number(item.get("top"), 0.45, LIMITS["top"]),
                               "bottom": _number(item.get("bottom"), 0.0, LIMITS["bottom"]),
                               "gaps": _number(item.get("gaps"), 0, LIMITS["gaps"], whole=True)})
+    job["models"] = []
+    for item in given.get("models") or []:
+        if not isinstance(item, dict):
+            continue
+        line = _points(item.get("line"), 2)
+        if not line or line[0] == line[1]:
+            continue
+        curl = item.get("curl")
+        curl = [_number(c, 0.0, (0.0, 1.0)) for c in curl[:5]] if isinstance(curl, list) else None
+        job["models"].append({"kind": "foot" if item.get("kind") == "foot" else "hand", "line": line[:2],
+                              "thumb": "right" if item.get("thumb") == "right" else "left",
+                              "pose": str(item.get("pose") or "")[:20], "curl": curl,
+                              "spread": _number(item.get("spread"), 1.0, (0.0, 2.5)),
+                              "yaw": _number(item.get("yaw"), 0.0, (-80.0, 80.0)),
+                              "pitch": _number(item.get("pitch"), 0.0, (-80.0, 80.0))})
     guide = given.get("guide")
     if isinstance(guide, dict) and guide.get("kind") in ("depth", "skeleton", "outline"):
         job["guide"] = {"kind": guide["kind"],
@@ -459,7 +474,7 @@ def answer_draft(body):
     counting = built.counting(session.rgb)
     from .guide import available
     return 200, {"version": version, "plan": _plan_payload(built),
-                 "guides": available(built.bones, built.eyes, job["mouths"]),
+                 "guides": available(built.bones, built.eyes, job["mouths"], built.models),
                  "guide": built.guide.kind if built.guide is not None else None,
                  "expected": counting["expected"] if counting and counting["kind"] == "tips" else None,
                  "judge": counting["kind"] if counting else None}

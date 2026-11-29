@@ -15,7 +15,12 @@ import cv2
 import numpy as np
 
 # Words added to the negative prompt of a background pass.
-NOT_HANDS = "hand, hands, fingers, arm, person, face"
+# Words added to the negative prompt of a background pass: no hands or people in the place
+# something was erased from, and no bare skin or body shapes either: with nothing in the
+# prompt to follow, a large erased place drew rounded skin-colored blobs.
+NOT_HANDS = "hand, hands, fingers, arm, person, face, skin, body, nude, nsfw"
+# The prompt of a background pass when the user named nothing behind the erased place.
+PLAIN_BACKGROUND = "background, scenery, plain"
 
 
 class Guide(object):

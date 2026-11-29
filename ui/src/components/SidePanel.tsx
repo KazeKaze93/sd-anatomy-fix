@@ -2,7 +2,7 @@ import { Play, Square } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Field, Input, Section, Select, SliderField, SwitchField, Textarea, ToggleGroup } from '@/components/ui/controls'
-import { copyAgain, isEmpty, modelFor, runVariants, setEye, setGaze, setGuide, setLevels, setLook, setModel, setMouth, setPrompts, setTools, stopRun, useStore } from '@/store'
+import { POSES, copyAgain, isEmpty, modelFor, setModelItem, setPose, runVariants, setEye, setGaze, setGuide, setLevels, setLook, setModel, setMouth, setPrompts, setTools, stopRun, useStore } from '@/store'
 import type { GuideKind } from '@/types'
 import type { Preset } from '@/types'
 
@@ -87,6 +87,9 @@ function ToolSection() {
   if (tool === 'teeth') {
     return <TeethSection />
   }
+  if (tool === 'model') {
+    return <ModelSection />
+  }
   if (tool === 'donor') {
     return (
       <Section title="Donor">
@@ -113,6 +116,66 @@ function DonorCopies() {
       <Button size="sm" variant="secondary" onClick={() => copyAgain(donor.id)}>Copy again</Button>
       <p className="text-xs text-muted-foreground">The same fragment to one more place: then drag where it goes. For a row of buttons, a pair of earrings or straps.</p>
     </div>
+  )
+}
+
+const CURL_LABELS: Record<'hand' | 'foot', string[]> = {
+  hand: ['Thumb', 'Index', 'Middle', 'Ring', 'Little'],
+  foot: ['Big toe', 'Second', 'Third', 'Fourth', 'Little'],
+}
+
+function ModelSection() {
+  const tools = useStore((s) => s.tools)
+  const models = useStore((s) => s.marks.models)
+  const selected = useStore((s) => s.selected)
+  const model = models.find((m) => m.id === selected) ?? models[models.length - 1]
+  return (
+    <Section title="3D model">
+      <Field label="New model">
+        <ToggleGroup
+          value={tools.fanKind}
+          onValueChange={(fanKind) => setTools({ fanKind })}
+          items={[
+            { value: 'hand', label: 'Hand' },
+            { value: 'foot', label: 'Foot' },
+          ]}
+        />
+      </Field>
+      {!model && <p className="text-xs text-muted-foreground">Drag from the wrist to the tip of the middle finger (heel to the second toe). Paint the bad hand with Mask first: it is painted over under the model.</p>}
+      {model && (
+        <>
+          <Field label="Pose">
+            <Select value={model.pose in POSES[model.kind] ? model.pose : Object.keys(POSES[model.kind])[0]} options={Object.keys(POSES[model.kind])} onValueChange={(pose) => setPose(model.id, pose)} />
+          </Field>
+          <Field label="Thumb side" hint="Seen from the start of the line towards its end.">
+            <ToggleGroup
+              value={model.thumb}
+              onValueChange={(thumb) => setModelItem(model.id, { thumb })}
+              items={[
+                { value: 'left', label: 'Left' },
+                { value: 'right', label: 'Right' },
+              ]}
+            />
+          </Field>
+          {CURL_LABELS[model.kind].map((label, i) => (
+            <SliderField
+              key={label}
+              label={label}
+              value={model.curl[i] ?? 0}
+              min={0}
+              max={1}
+              step={0.05}
+              format={pct}
+              onChange={(v) => setModelItem(model.id, { curl: model.curl.map((c, k) => (k === i ? v : c)) })}
+            />
+          ))}
+          <SliderField label="Spread" value={model.spread} min={0} max={2.5} step={0.05} format={(v) => v.toFixed(2)} onChange={(spread) => setModelItem(model.id, { spread })} />
+          <SliderField label="Turn (yaw)" hint="Turns the model about the line: the hand seen from its side." value={model.yaw} min={-80} max={80} step={1} format={(v) => `${v}°`} onChange={(yaw) => setModelItem(model.id, { yaw })} />
+          <SliderField label="Tilt (pitch)" hint="Tilts the model towards or away from the viewer." value={model.pitch} min={-80} max={80} step={1} format={(v) => `${v}°`} onChange={(pitch) => setModelItem(model.id, { pitch })} />
+        </>
+      )}
+      <p className="text-xs text-muted-foreground">The model is drawn as the draft in the skin's color. With a Guide (depth, skeleton, outline) it is followed by a ControlNet too.</p>
+    </Section>
   )
 }
 
@@ -201,7 +264,7 @@ function RunSection() {
       <Field label="Prompt">
         <Textarea value={prompts.prompt} onChange={(e) => setPrompts({ prompt: e.target.value })} rows={3} />
       </Field>
-      <Field label="Background" hint="What lies behind the erased place, and nothing else: sky, a wall, a sleeve. Empty: no prompt, the model goes on with what is around; hands and faces are kept out either way.">
+      <Field label="Background" hint="What lies behind the erased place, and nothing else: sky, a wall, a sleeve. Name it, above all for a large area. Empty: a plain background prompt; hands, people and bare skin are kept out either way.">
         <Input value={prompts.background} placeholder={hasBackground ? 'e.g. sky, clouds' : 'used when something is erased'} onChange={(e) => setPrompts({ background: e.target.value })} />
       </Field>
       <Field label="Negative">

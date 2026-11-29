@@ -66,6 +66,20 @@ export interface MouthItem {
   gaps: number
 }
 
+export interface ModelItem {
+  id: string
+  kind: 'hand' | 'foot'
+  /** Wrist to the middle fingertip (heel to the second toe). */
+  line: Line
+  thumb: 'left' | 'right'
+  pose: string
+  /** Thumb (big toe) first, 0 straight to 1 bent. */
+  curl: number[]
+  spread: number
+  yaw: number
+  pitch: number
+}
+
 export type GuideKind = 'depth' | 'skeleton' | 'outline'
 
 export interface GuideSettings {
@@ -124,6 +138,7 @@ export interface Job {
   eyes: Omit<EyeItem, 'id'>[]
   gaze: [number, number]
   mouths: Omit<MouthItem, 'id'>[]
+  models: Omit<ModelItem, 'id'>[]
   guide: { kind: GuideKind; weight: number; end: number; model: string } | null
   look: Look
   levels: Levels
@@ -192,7 +207,7 @@ export interface RunState {
   variants?: VariantRow[]
 }
 
-export type ToolId = 'mask' | 'bones' | 'fan' | 'split' | 'donor' | 'eye' | 'teeth' | 'move'
+export type ToolId = 'mask' | 'bones' | 'fan' | 'split' | 'donor' | 'eye' | 'teeth' | 'model' | 'move'
 
 export interface ToolSettings {
   brush: number

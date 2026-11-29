@@ -10,6 +10,7 @@ import type {
   EyeItem,
   GuideKind,
   GuideSettings,
+  ModelItem,
   MouthItem,
   Job,
   Levels,
@@ -35,9 +36,28 @@ export interface Marks {
   donors: DonorItem[]
   eyes: EyeItem[]
   mouths: MouthItem[]
+  models: ModelItem[]
 }
 
-const EMPTY: Marks = { mask: [], bones: [], creases: [], donors: [], eyes: [], mouths: [] }
+const EMPTY: Marks = { mask: [], bones: [], creases: [], donors: [], eyes: [], mouths: [], models: [] }
+
+/** The poses of anatomy_fix/model3d.py: curl (thumb first) and spread. */
+export const POSES: Record<'hand' | 'foot', Record<string, [number[], number]>> = {
+  hand: {
+    open: [[0, 0, 0, 0, 0], 1],
+    relaxed: [[0.2, 0.25, 0.3, 0.35, 0.4], 0.6],
+    fist: [[0.8, 1, 1, 1, 1], 0.2],
+    point: [[0.7, 0, 1, 1, 1], 0.4],
+    peace: [[0.7, 0, 0, 1, 1], 1.5],
+    thumbs_up: [[0, 1, 1, 1, 1], 0.2],
+    grip: [[0.5, 0.6, 0.6, 0.6, 0.6], 0.5],
+  },
+  foot: {
+    flat: [[0, 0, 0, 0, 0], 1],
+    curled: [[0.8, 0.8, 0.8, 0.8, 0.8], 0.8],
+    spread: [[0, 0, 0, 0, 0], 1.8],
+  },
+}
 
 const LOOK: Look = { outline: 0, shading: 0.6, surface: 0.5, depth: 0.5, lash: 0.3, color: null }
 const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.45, eye: 0.5, teeth: 0.45 }
@@ -151,6 +171,7 @@ export function jobOf(
     eyes: marks.eyes.map(({ id: _id, ...eye }) => eye),
     gaze,
     mouths: marks.mouths.map(({ id: _id, ...mouth }) => mouth),
+    models: marks.models.map(({ id: _id, ...model }) => model),
     guide: guide && guide.kind !== 'none' && model ? { kind: guide.kind, weight: guide.weight, end: guide.end, model } : null,
     look,
     levels,
@@ -163,7 +184,7 @@ export function currentJob(): Job {
 }
 
 export function isEmpty(marks: Marks) {
-  return !marks.mask.length && !marks.bones.length && !marks.creases.length && !marks.donors.length && !marks.eyes.length && !marks.mouths.length
+  return !marks.mask.length && !marks.bones.length && !marks.creases.length && !marks.donors.length && !marks.eyes.length && !marks.mouths.length && !marks.models.length
 }
 
 /** Change the marks, keeping the old ones for Undo. */
@@ -219,6 +240,7 @@ export function removeSelected() {
     donors: m.donors.filter((d) => d.id !== id),
     eyes: m.eyes.filter((e) => e.id !== id),
     mouths: m.mouths.filter((e) => e.id !== id),
+    models: m.models.filter((e) => e.id !== id),
   }))
   set({ selected: null })
 }
@@ -256,6 +278,19 @@ export function setGaze(gaze: [number, number]) {
 /** Change one eye: whether it is redrawn, how far its lids cover the iris, its size. */
 export function setEye(id: string, change: Partial<EyeItem>) {
   edit((m) => ({ ...m, eyes: m.eyes.map((e) => (e.id === id ? { ...e, ...change } : e)) }))
+}
+
+export function setModelItem(id: string, change: Partial<ModelItem>) {
+  edit((m) => ({ ...m, models: m.models.map((e) => (e.id === id ? { ...e, ...change } : e)) }))
+}
+
+/** A pose: its curls and spread, as the preset gives them. */
+export function setPose(id: string, pose: string) {
+  const item = get().marks.models.find((e) => e.id === id)
+  if (!item) return
+  const preset = POSES[item.kind][pose]
+  if (!preset) return
+  setModelItem(id, { pose, curl: [...preset[0]], spread: preset[1] })
 }
 
 export function setMouth(id: string, change: Partial<MouthItem>) {

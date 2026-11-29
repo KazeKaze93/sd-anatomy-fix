@@ -90,6 +90,25 @@ def _joints(bone):
     return out
 
 
+def draw_hand(shape, points, width, thickness=None):
+    """21 hand points in OpenPose's order drawn as OpenPose draws a hand; None points and
+    their edges are left out."""
+    h, w = shape[:2]
+    out = np.zeros((h, w, 3), np.uint8)
+    line = int(thickness or max(2, round(0.18 * width)))
+    for k, (a, b) in enumerate(_EDGES):
+        if points[a] is None or points[b] is None:
+            continue
+        r, g, bl = colorsys.hsv_to_rgb(k / float(len(_EDGES)), 1.0, 1.0)
+        pa = tuple(int(round(v)) for v in points[a])
+        pb = tuple(int(round(v)) for v in points[b])
+        cv2.line(out, pa, pb, (int(r * 255), int(g * 255), int(bl * 255)), line, cv2.LINE_AA)
+    for p in points:
+        if p is not None:
+            cv2.circle(out, tuple(int(round(v)) for v in p), max(2, line // 2 + 1), (0, 0, 255), -1, cv2.LINE_AA)
+    return out
+
+
 def skeleton(shape, bones, wrist=None, thickness=None):
     # type: (Tuple[int, ...], Sequence[B.Bone], Optional[Sequence[float]], Optional[int]) -> np.ndarray
     """The skeleton guide, RGB uint8: a hand drawn the way OpenPose draws hands. Up to five
@@ -104,19 +123,7 @@ def skeleton(shape, bones, wrist=None, thickness=None):
         points.extend(_joints(bone))
     while len(points) < 21:
         points.append(None)  # a hand with fewer fingers: their edges are left out
-    width = float(np.median([b.width for b in fingers]))
-    line = int(thickness or max(2, round(0.18 * width)))
-    for k, (a, b) in enumerate(_EDGES):
-        if points[a] is None or points[b] is None:
-            continue
-        r, g, bl = colorsys.hsv_to_rgb(k / float(len(_EDGES)), 1.0, 1.0)
-        pa = tuple(int(round(v)) for v in points[a])
-        pb = tuple(int(round(v)) for v in points[b])
-        cv2.line(out, pa, pb, (int(r * 255), int(g * 255), int(bl * 255)), line, cv2.LINE_AA)
-    for p in points:
-        if p is not None:
-            cv2.circle(out, tuple(int(round(v)) for v in p), max(2, line // 2 + 1), (0, 0, 255), -1, cv2.LINE_AA)
-    return out
+    return draw_hand(shape, points, float(np.median([b.width for b in fingers])), thickness)
 
 
 def outline(shape, bones=(), eyes=(), mouths=(), picture=None, keep=None, thickness=None):
@@ -181,27 +188,48 @@ def hand_mask(rgb, bones, mask=None):
     return keep[labels]
 
 
-def render(kind, shape, bones=(), eyes=(), mouths=(), picture=None, keep=None, hand=None, wrist=None):
-    # type: (str, Tuple[int, ...], Sequence, Sequence, Sequence, Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], Optional[Sequence[float]]) -> Optional[np.ndarray]
+def render(kind, shape, bones=(), eyes=(), mouths=(), picture=None, keep=None, hand=None, wrist=None,
+           models=(), rendered=None):
     """The guide of a kind, or None when the marks give nothing to draw for it (a skeleton
-    needs bones; depth needs bones)."""
+    needs bones or a 3D hand; depth needs bones or a 3D model). A 3D model's guide is taken
+    from its render (`rendered`, as model3d.render gives it) and laid with the others."""
+    from . import model3d as M3
+
     if kind == "depth":
-        return depth(shape, bones, hand) if bones else None
-    if kind == "skeleton":
-        return skeleton(shape, bones, wrist) if bones else None
-    if kind == "outline":
-        if not (bones or eyes or mouths):
+        if not (bones or models):
             return None
-        return outline(shape, bones, eyes, mouths, picture, keep)
+        out = depth(shape, bones, hand) if bones else np.zeros(tuple(shape[:2]) + (3,), np.uint8)
+        if models:
+            out = np.maximum(out, M3.depth_image(rendered if rendered is not None else M3.render(shape, models)))
+        return out
+    if kind == "skeleton":
+        hands = [m for m in models if m.kind == "hand"]
+        if not (bones or hands):
+            return None
+        out = skeleton(shape, bones, wrist) if bones else np.zeros(tuple(shape[:2]) + (3,), np.uint8)
+        for m in hands:
+            out = np.maximum(out, draw_hand(shape, m.joints(), m.width()))
+        return out
+    if kind == "outline":
+        if not (bones or eyes or mouths or models):
+            return None
+        out = outline(shape, bones, eyes, mouths, picture, keep)
+        if models:
+            r = rendered if rendered is not None else M3.render(shape, models)
+            line = M3.edges(r, float(np.median([m.width() for m in models])))
+            out[line] = 255
+        return out
     raise ValueError("unknown guide: %r" % (kind,))
 
 
-def available(bones=(), eyes=(), mouths=()):
-    # type: (Sequence, Sequence, Sequence) -> List[str]
+def available(bones=(), eyes=(), mouths=(), models=()):
+    # type: (Sequence, Sequence, Sequence, Sequence) -> List[str]
     """The kinds of guide the marks can give."""
     out = []
-    if bones:
-        out += ["depth", "skeleton"]
-    if bones or eyes or mouths:
+    if bones or models:
+        out.append("depth")
+    if bones or any(m.kind == "hand" for m in models):
+        out.append("skeleton")
+    if bones or eyes or mouths or models:
         out.append("outline")
     return out

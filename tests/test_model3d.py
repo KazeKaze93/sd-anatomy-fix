@@ -1,0 +1,106 @@
+"""3D: the hand and the foot, posed, rendered, and taken into a job. No host, no GPU.
+
+    python -m unittest discover -s tests -v
+"""
+import os
+import sys
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from anatomy_fix import guide as G  # noqa: E402
+from anatomy_fix import job as J  # noqa: E402
+from anatomy_fix import model3d as M  # noqa: E402
+from anatomy_fix import web  # noqa: E402
+
+SHAPE = (380, 300, 3)
+LINE = [[150, 330], [150, 40]]
+
+
+def hand(pose="open", **kw):
+    return M.hand_from_dict(dict({"kind": "hand", "line": LINE, "pose": pose}, **kw))
+
+
+class ModelTest(unittest.TestCase):
+    def test_open_hand_spans_its_line(self):
+        r = M.render(SHAPE, [hand()])
+        ys = np.nonzero(r["silhouette"].any(axis=1))[0]
+        self.assertLess(ys.min(), 50, "the middle finger reaches the end of the line")
+        self.assertTrue(r["silhouette"][250, 150], "the palm is under the line")
+
+    def test_a_fist_is_shorter_than_an_open_hand(self):
+        open_top = np.nonzero(M.render(SHAPE, [hand()])["silhouette"].any(axis=1))[0].min()
+        fist_top = np.nonzero(M.render(SHAPE, [hand("fist")])["silhouette"].any(axis=1))[0].min()
+        self.assertGreater(fist_top, open_top + 60)
+
+    def test_curled_fingers_come_towards_the_viewer(self):
+        r = M.render(SHAPE, [hand("fist")])
+        z, inside = r["z"], r["silhouette"]
+        palm = float(z[250, 150])
+        self.assertGreater(float(z[inside].max()), palm + 5)
+
+    def test_thumb_side(self):
+        left = M.render(SHAPE, [hand(thumb="left")])["silhouette"]
+        right = M.render(SHAPE, [hand(thumb="right")])["silhouette"]
+        # The open thumb reaches far to one side of the line, and the other way when mirrored.
+        self.assertGreater(left[:, :100].sum(), left[:, 200:].sum())
+        self.assertGreater(right[:, 200:].sum(), right[:, :100].sum())
+
+    def test_joints_are_21_points_for_a_hand_and_none_for_a_foot(self):
+        self.assertEqual(len(hand().joints()), 21)
+        foot = M.hand_from_dict({"kind": "foot", "line": LINE, "pose": "flat"})
+        self.assertIsNone(foot.joints())
+        self.assertTrue(M.render(SHAPE, [foot])["silhouette"].any())
+
+    def test_depth_and_edges(self):
+        r = M.render(SHAPE, [hand()])
+        d = M.depth_image(r)
+        self.assertEqual(int(d[5, 5, 0]), 0)
+        self.assertGreater(int(d[250, 150, 0]), 80)
+        e = M.edges(r, hand().width())
+        self.assertTrue(e.any())
+        self.assertFalse(e[250, 150], "no line in the middle of the palm")
+
+
+class ModelJobTest(unittest.TestCase):
+    def picture(self):
+        img = np.zeros(SHAPE, np.uint8)
+        img[:] = (120, 150, 190)
+        img[300:, 120:180] = (225, 185, 165)  # an arm coming in from below
+        return img
+
+    def test_draft_paints_the_model_and_plans_a_pass(self):
+        img = self.picture()
+        job = {"models": [{"kind": "hand", "line": LINE, "pose": "point"}],
+               "guide": {"kind": "skeleton", "weight": 0.6, "end": 0.6, "model": "union"}}
+        built = J.build(img, job)
+        self.assertFalse(np.array_equal(built.draft[250, 150], img[250, 150]))
+        plan = built.plan()
+        self.assertEqual([p.role for p in plan], ["subject"])
+        self.assertEqual(plan[0].guide.kind, "skeleton")
+        self.assertIsNone(built.counting(img))
+
+    def test_with_a_mask_the_rest_is_erased(self):
+        img = self.picture()
+        job = {"mask": [{"points": [[60, 150], [240, 150]], "width": 150}],
+               "models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}
+        built = J.build(img, job)
+        self.assertEqual([p.role for p in built.plan()], ["background", "subject"])
+
+    def test_guides_offered(self):
+        self.assertEqual(G.available(models=[hand()]), ["depth", "skeleton", "outline"])
+        foot = M.hand_from_dict({"kind": "foot", "line": LINE})
+        self.assertEqual(G.available(models=[foot]), ["depth", "outline"])
+
+    def test_clean_job_models(self):
+        job = web.clean_job({"models": [{"kind": "hand", "line": LINE, "curl": [2, -1, "x"], "yaw": 500},
+                                        {"kind": "hand", "line": [[1, 1], [1, 1]]}]})
+        self.assertEqual(len(job["models"]), 1)
+        self.assertEqual(job["models"][0]["curl"], [1.0, 0.0, 0.0])
+        self.assertEqual(job["models"][0]["yaw"], 80.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
