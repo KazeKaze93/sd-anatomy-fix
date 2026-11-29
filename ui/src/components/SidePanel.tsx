@@ -2,7 +2,7 @@ import { Play, Square } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Field, Input, Section, Select, SliderField, SwitchField, Textarea, ToggleGroup } from '@/components/ui/controls'
-import { isEmpty, runVariants, setEye, setGaze, setLevels, setLook, setModel, setPrompts, setTools, stopRun, useStore } from '@/store'
+import { copyAgain, isEmpty, runVariants, setEye, setGaze, setLevels, setLook, setModel, setMouth, setPrompts, setTools, stopRun, useStore } from '@/store'
 import type { Preset } from '@/types'
 
 const pct = (value: number) => `${Math.round(value * 100)}%`
@@ -80,17 +80,52 @@ function ToolSection() {
   if (tool === 'eye') {
     return <EyeSection />
   }
+  if (tool === 'teeth') {
+    return <TeethSection />
+  }
   if (tool === 'donor') {
     return (
       <Section title="Donor">
         <SwitchField label="Mirror" hint="Flip the copy across its own line: the other eye, the other earring." checked={tools.mirror} onChange={(mirror) => setTools({ mirror })} />
         <p className="text-xs text-muted-foreground">Three drags: outline the good fragment, drag along it base to tip, then drag where the copy goes.</p>
+        <DonorCopies />
       </Section>
     )
   }
   return (
     <Section title="Move">
       <p className="text-xs text-muted-foreground">Drag the round handles. Click a mark to select it; Delete removes it. Drag empty space to pan.</p>
+    </Section>
+  )
+}
+
+function DonorCopies() {
+  const donors = useStore((s) => s.marks.donors)
+  const selected = useStore((s) => s.selected)
+  const donor = donors.find((d) => d.id === selected) ?? donors[donors.length - 1]
+  if (!donor || !donor.from || !donor.to) return null
+  return (
+    <div className="space-y-1.5">
+      <Button size="sm" variant="secondary" onClick={() => copyAgain(donor.id)}>Copy again</Button>
+      <p className="text-xs text-muted-foreground">The same fragment to one more place: then drag where it goes. For a row of buttons, a pair of earrings or straps.</p>
+    </div>
+  )
+}
+
+function TeethSection() {
+  const mouths = useStore((s) => s.marks.mouths)
+  const selected = useStore((s) => s.selected)
+  const mouth = mouths.find((m) => m.id === selected) ?? mouths[mouths.length - 1]
+  return (
+    <Section title="Teeth">
+      {!mouth && <p className="text-xs text-muted-foreground">Drag from one corner of the open mouth to the other.</p>}
+      {mouth && (
+        <>
+          <SliderField label="Upper teeth" hint="How much of the opening the upper row fills, from the upper lip down." value={mouth.top} min={0} max={1} step={0.05} format={pct} onChange={(top) => setMouth(mouth.id, { top })} />
+          <SliderField label="Lower teeth" hint="0 hides the lower row." value={mouth.bottom} min={0} max={1} step={0.05} format={pct} onChange={(bottom) => setMouth(mouth.id, { bottom })} />
+          <SliderField label="Single teeth" hint="0 draws the row as one white band, as drawn pictures do; otherwise how many teeth show." value={mouth.gaps} min={0} max={16} step={1} format={(v) => (v ? String(v) : 'band')} onChange={(gaps) => setMouth(mouth.id, { gaps })} />
+        </>
+      )}
     </Section>
   )
 }
@@ -198,6 +233,7 @@ function RunSection() {
           ))}
           {draft.expected !== null && <div>Variants are sorted by tip count; {draft.expected} expected.</div>}
           {draft.judge === 'symmetry' && <div>Variants are sorted by how alike the two eyes are.</div>}
+          {draft.judge === 'likeness' && <div>Variants are sorted by how alike the copies stay to their fragment.</div>}
         </div>
       )}
       {!options?.canInpaint && <p className="text-xs text-warning">The model pass is not available in this host.</p>}
@@ -234,6 +270,7 @@ function LookSection() {
         <SliderField label="Split" value={levels.split} min={0.1} max={0.9} step={0.05} format={pct} onChange={(split) => setLevels({ split })} />
         <SliderField label="Copy" value={levels.copy} min={0.1} max={0.9} step={0.05} format={pct} onChange={(copy) => setLevels({ copy })} />
         <SliderField label="Eyes" hint="Low keeps the drawn eye's shape and gaze." value={levels.eye} min={0.1} max={0.9} step={0.05} format={pct} onChange={(eye) => setLevels({ eye })} />
+        <SliderField label="Teeth" value={levels.teeth} min={0.1} max={0.9} step={0.05} format={pct} onChange={(teeth) => setLevels({ teeth })} />
       </Section>
     </>
   )

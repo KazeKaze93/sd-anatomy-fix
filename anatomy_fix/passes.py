@@ -70,6 +70,25 @@ def combine(*maps):
     return out
 
 
+CONTEXT = 320  # the smallest square the model is shown, in picture pixels
+
+
+def context_padding(area, pad, minimum=CONTEXT):
+    # type: (np.ndarray, int, int) -> int
+    """The padding that shows the model at least a `minimum` square around a small area.
+
+    "Only masked" crops a square around the mask and works on it at full size. Around a
+    button or an earring that square is a patch of cloth or hair blown up many times, with
+    nothing in it the prompt speaks of, and the model paints what the prompt says (a face,
+    skin) into it. A larger square keeps enough of the picture around for it to know where
+    it is."""
+    ys, xs = np.nonzero(area)
+    if not len(ys):
+        return int(pad)
+    extent = max(int(xs.max() - xs.min()), int(ys.max() - ys.min())) + 1
+    return int(max(pad, (minimum - extent + 1) // 2))
+
+
 def crop_box(mask, pad, minimum=64):
     # type: (np.ndarray, int, int) -> Tuple[int, int, int]
     """The square around the mask with `pad` pixels to spare, inside the image, as the
@@ -96,7 +115,7 @@ def crop(image, area, side=1024, pad=48, blur=6.0):
     # type: (np.ndarray, np.ndarray, int, int, float) -> Tuple[np.ndarray, np.ndarray, Tuple[int, int, int]]
     """The square the model works on: (image at side x side, its mask as uint8 0..255,
     (x0, y0, size) in the full picture)."""
-    x0, y0, size = crop_box(area, pad)
+    x0, y0, size = crop_box(area, context_padding(area, pad))
     piece = cv2.resize(image[y0:y0 + size, x0:x0 + size], (side, side), interpolation=cv2.INTER_LANCZOS4)
     soft = soft_edge(area, blur)[y0:y0 + size, x0:x0 + size]
     mask = cv2.resize(soft, (side, side), interpolation=cv2.INTER_LINEAR)

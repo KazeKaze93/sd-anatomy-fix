@@ -51,6 +51,21 @@ export interface EyeItem {
   redraw: boolean
 }
 
+export interface MouthItem {
+  id: string
+  /** The corners of the mouth. */
+  left: Point
+  right: Point
+  /** Points on the inner edge of the upper and the lower lip, near the middle. */
+  upper: Point
+  lower: Point
+  /** How much of the opening the upper and the lower row of teeth fill. */
+  top: number
+  bottom: number
+  /** 0: one white band; otherwise how many teeth show in the upper row. */
+  gaps: number
+}
+
 export interface Look {
   outline: number
   shading: number
@@ -66,6 +81,7 @@ export interface Levels {
   copy: number
   edge: number
   eye: number
+  teeth: number
 }
 
 export interface Model {
@@ -93,6 +109,7 @@ export interface Job {
   donors: { source: Point[]; from: Line; to: Line; mirror: boolean }[]
   eyes: Omit<EyeItem, 'id'>[]
   gaze: [number, number]
+  mouths: Omit<MouthItem, 'id'>[]
   look: Look
   levels: Levels
 }
@@ -134,7 +151,7 @@ export interface DraftInfo {
   plan: PlannedPass[]
   expected: number | null
   /** How the variants will be ranked: by tip count, by the symmetry of two eyes, or not. */
-  judge: 'tips' | 'symmetry' | null
+  judge: 'tips' | 'symmetry' | 'likeness' | null
 }
 
 export interface VariantRow {
@@ -156,7 +173,7 @@ export interface RunState {
   variants?: VariantRow[]
 }
 
-export type ToolId = 'mask' | 'bones' | 'fan' | 'split' | 'donor' | 'eye' | 'move'
+export type ToolId = 'mask' | 'bones' | 'fan' | 'split' | 'donor' | 'eye' | 'teeth' | 'move'
 
 export interface ToolSettings {
   brush: number

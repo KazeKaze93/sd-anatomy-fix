@@ -11,10 +11,12 @@ The editor sends a plain description (a dict, as JSON):
       "eyes":    [{"inner": [x, y], "outer": [x, y], "iris": [x, y], "radius": 12,
                    "redraw": true, "cover": 0.45, "lower": 0.25}, ...],
       "gaze":    [0, 0],
+      "mouths":  [{"left": [x, y], "right": [x, y], "upper": [x, y], "lower": [x, y],
+                   "top": 0.45, "bottom": 0, "gaps": 0}, ...],
       "look":    {"outline": 0, "shading": 0.6, "surface": 0.5, "depth": 0.5, "lash": 0.3,
                   "color": null},
-      "levels":  {"drawn": 0.5, "erased": 0.9, "split": 0.45, "copy": 0.35, "edge": 0.55,
-                  "eye": 0.5}
+      "levels":  {"drawn": 0.5, "erased": 0.9, "split": 0.45, "copy": 0.35, "edge": 0.45,
+                  "eye": 0.5, "teeth": 0.45}
     }
 
 mask     brush strokes over the bad area; an "erase" stroke takes a part away again
@@ -26,9 +28,12 @@ eyes     eyes set by their corners and iris. Those with "redraw" are drawn from 
          Template, in the colors of the first eye without it (the healthy one), or each in
          its own colors when every eye is redrawn. Two eyes are ranked by their symmetry
 gaze     where the redrawn irises look, in iris radii (x, y), all moved together
+mouths   open mouths set by their corners and a point on each lip's inner edge; their
+         teeth are drawn from the Template
 
 `build` gives the draft, the strength map, what was erased, and what Variants needs to
-rank the results: tip count with bones, symmetry with two eyes. It is all the host needs; nothing here knows about the host.
+rank the results: tip count with bones, symmetry with two eyes, likeness of the copies
+to their fragment with donors. It is all the host needs; nothing here knows about the host.
 """
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -40,11 +45,12 @@ from . import donor as D
 from . import eye as EY
 from . import passes as P
 from . import split as SP
+from . import teeth as TE
 from . import variants as V
 from .common import polygon_mask
 from .erase import erase
 
-LEVELS = {"drawn": 0.5, "erased": 0.9, "split": 0.45, "copy": 0.35, "edge": 0.55, "eye": 0.5}
+LEVELS = {"drawn": 0.5, "erased": 0.9, "split": 0.45, "copy": 0.35, "edge": 0.45, "eye": 0.5, "teeth": 0.45}
 LOOK = {"outline": 0.0, "shading": 0.6, "surface": 0.5, "depth": 0.5, "lash": 0.3, "color": None}
 
 
@@ -81,7 +87,7 @@ class Built(object):
               gaze applied), for the symmetry check
     """
 
-    def __init__(self, draft, levels, erased, mask, bones, skin, width, eyes=None):
+    def __init__(self, draft, levels, erased, mask, bones, skin, width, eyes=None, donors=None):
         self.draft = draft
         self.levels = levels
         self.erased = erased
@@ -90,6 +96,7 @@ class Built(object):
         self.skin = skin
         self.width = width
         self.eyes = eyes or []
+        self.donors = donors or []  # (source mask, from line, to line, mirror)
 
     def plan(self):
         return P.plan(self.levels, self.erased)
@@ -101,6 +108,8 @@ class Built(object):
         if not self.bones:
             if len(self.eyes) == 2:
                 return {"kind": "symmetry", "eyes": self.eyes}
+            if self.donors:
+                return {"kind": "likeness", "donors": self.donors}
             return None
         area = V.area_for(source.shape, self.bones, self.mask if self.mask.any() else None)
         return {
@@ -154,6 +163,10 @@ def run(source, built, inpaint, count=4, seed=1, prompt="", background="", negat
         if counting is not None and counting["kind"] == "symmetry":
             variant.asymmetry = EY.asymmetry(image, counting["eyes"][0], counting["eyes"][1])
             variant.score = variant.asymmetry
+        elif counting is not None and counting["kind"] == "likeness":
+            # How unlike the copies are to their fragments, on the average.
+            variant.asymmetry = float(np.mean([D.unlikeness(image, *one) for one in counting["donors"]]))
+            variant.score = variant.asymmetry
         elif counting is not None:
             found, _ = V.tips(image, counting["area"], counting["skin"], counting["width"],
                               background=counting["background"], anchors=counting["anchors"])
@@ -188,6 +201,19 @@ def _eyes(job):
         except (KeyError, TypeError, ValueError):
             continue
         out.append((eye, bool(item.get("redraw", True))))
+    return out
+
+
+def _mouths(job):
+    out = []
+    for item in job.get("mouths") or []:
+        try:
+            mouth = TE.Mouth(item["left"], item["right"], item["upper"], item["lower"],
+                             float(item.get("top", 0.45)), float(item.get("bottom", 0.0)), int(item.get("gaps", 0)))
+            mouth.frame()
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append(mouth)
     return out
 
 
@@ -240,11 +266,20 @@ def build(rgb, job):
         erased &= ~EY.area(shape, moved)
         eyes = [(m, True) for m in moved] + [(e, False) for e, redraw in eyes if not redraw]
 
+    mouths = _mouths(job)
+    if mouths:
+        image = TE.draw(image, mouths, None, shading=float(look["shading"]))
+        maps.append(TE.strength_map(shape, mouths, levels_of["teeth"]))
+        erased &= ~TE.area(shape, mouths)
+
+    donors = []
     for item in job.get("donors") or []:
         source = item.get("source") or []
         if len(source) < 3 or len(item.get("from") or []) < 2 or len(item.get("to") or []) < 2:
             continue
-        image, alpha = D.place(image, polygon_mask(shape, source), item["from"], item["to"],
+        source_mask = polygon_mask(shape, source)
+        donors.append((source_mask, item["from"], item["to"], bool(item.get("mirror"))))
+        image, alpha = D.place(image, source_mask, item["from"], item["to"],
                                bool(item.get("mirror")), source_image=rgb)
         maps.append(D.strength_map(alpha, levels_of["copy"], levels_of["edge"]))
         erased &= alpha < 0.1  # a copy is the subject, not background
@@ -256,4 +291,4 @@ def build(rgb, job):
             erased &= ~SP.area(shape, crease, 0.6)
 
     levels = P.combine(*maps) if maps else np.zeros(shape[:2], np.float32)
-    return Built(image, levels, erased, mask, bones, skin, width, [e for e, _ in eyes])
+    return Built(image, levels, erased, mask, bones, skin, width, [e for e, _ in eyes], donors)
