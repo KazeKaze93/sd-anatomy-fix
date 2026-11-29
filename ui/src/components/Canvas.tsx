@@ -388,13 +388,15 @@ export function Canvas() {
         ? 'draft'
         : showing === 'levels' && draft
           ? 'levels'
-          : 'image'
-  const version = which === 'draft' || which === 'levels' ? (draft?.version ?? 0) : session.version
+          : showing === 'guide' && draft?.guide
+            ? 'guide'
+            : 'image'
+  const version = which === 'draft' || which === 'levels' || which === 'guide' ? (draft?.version ?? 0) : session.version
   const src = api.imageUrl(session.session, which, version)
   const handle = 7 / view.scale
   const thin = 1.5 / view.scale
   const cursor = space || gesture.current?.kind === 'pan' ? 'grab' : tool === 'move' ? 'default' : 'crosshair'
-  const showMarks = !hideMarks && which !== 'levels'
+  const showMarks = !hideMarks && which !== 'levels' && which !== 'guide'
 
   return (
     <div

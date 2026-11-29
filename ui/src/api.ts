@@ -24,7 +24,7 @@ function post<T>(path: string, body: unknown): Promise<T> {
   }).then((response) => unwrap<T>(response))
 }
 
-export type ImageWhich = 'image' | 'draft' | 'levels' | 'result' | `variant-${number}`
+export type ImageWhich = 'image' | 'draft' | 'levels' | 'guide' | 'result' | `variant-${number}`
 
 export const api = {
   options: () => fetch(`${BASE}/options`).then((response) => unwrap<Options>(response)),

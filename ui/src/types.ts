@@ -66,6 +66,18 @@ export interface MouthItem {
   gaps: number
 }
 
+export type GuideKind = 'depth' | 'skeleton' | 'outline'
+
+export interface GuideSettings {
+  /** 'none': no ControlNet. */
+  kind: GuideKind | 'none'
+  weight: number
+  /** Until which share of the steps the guide is followed. */
+  end: number
+  /** The host's ControlNet model; empty: picked by its name for the kind. */
+  model: string
+}
+
 export interface Look {
   outline: number
   shading: number
@@ -110,6 +122,7 @@ export interface Job {
   eyes: Omit<EyeItem, 'id'>[]
   gaze: [number, number]
   mouths: Omit<MouthItem, 'id'>[]
+  guide: { kind: GuideKind; weight: number; end: number; model: string } | null
   look: Look
   levels: Levels
 }
@@ -124,6 +137,7 @@ export interface Options {
   samplers: string[]
   canInpaint: boolean
   host: string
+  controlnets: string[]
   settings: Settings
   defaults: { model: Model; look: Look; levels: Levels }
   limits: Record<string, [number, number]>
@@ -152,6 +166,9 @@ export interface DraftInfo {
   expected: number | null
   /** How the variants will be ranked: by tip count, by the symmetry of two eyes, or not. */
   judge: 'tips' | 'symmetry' | 'likeness' | null
+  /** The kinds of guide the marks can give, and the one in this draft. */
+  guides: GuideKind[]
+  guide: GuideKind | null
 }
 
 export interface VariantRow {
@@ -187,4 +204,4 @@ export interface ToolSettings {
 }
 
 /** What the canvas shows under the marks. */
-export type Showing = 'image' | 'draft' | 'levels' | 'variant'
+export type Showing = 'image' | 'draft' | 'levels' | 'guide' | 'variant'

@@ -8,6 +8,8 @@ import type {
   DonorItem,
   DraftInfo,
   EyeItem,
+  GuideKind,
+  GuideSettings,
   MouthItem,
   Job,
   Levels,
@@ -72,6 +74,7 @@ interface State {
   prompts: Prompts
   /** Where the redrawn irises look, in iris radii. */
   gaze: [number, number]
+  guide: GuideSettings
 
   draft: DraftInfo | null
   showing: Showing
@@ -103,6 +106,7 @@ export const useStore = create<State>(() => ({
   model: MODEL,
   prompts: { prompt: '', background: '', negative: '' },
   gaze: [0, 0],
+  guide: { kind: 'none', weight: 0.6, end: 0.6, model: '' },
 
   draft: null,
   showing: 'image',
@@ -120,7 +124,23 @@ function fail(error: unknown) {
 
 // ---------------------------------------------------------------- the job
 
-export function jobOf(marks: Marks, look: Look, levels: Levels, gaze: [number, number] = [0, 0]): Job {
+/** The ControlNet model for a kind of guide: the one the user chose, or the first whose
+ * name says what it is for, or a union model, which follows any kind. */
+export function modelFor(kind: GuideKind, chosen: string, models: string[]): string {
+  if (chosen && models.includes(chosen)) return chosen
+  const named: Record<GuideKind, RegExp> = { depth: /depth/i, skeleton: /openpose|pose/i, outline: /lineart|canny|edge/i }
+  return models.find((m) => named[kind].test(m)) ?? models.find((m) => /union|promax/i.test(m)) ?? ''
+}
+
+export function jobOf(
+  marks: Marks,
+  look: Look,
+  levels: Levels,
+  gaze: [number, number] = [0, 0],
+  guide: GuideSettings | null = null,
+  models: string[] = [],
+): Job {
+  const model = guide && guide.kind !== 'none' ? modelFor(guide.kind, guide.model, models) : ''
   return {
     mask: marks.mask,
     bones: marks.bones.map(({ points, width, preset }) => ({ points, width, preset })),
@@ -131,14 +151,15 @@ export function jobOf(marks: Marks, look: Look, levels: Levels, gaze: [number, n
     eyes: marks.eyes.map(({ id: _id, ...eye }) => eye),
     gaze,
     mouths: marks.mouths.map(({ id: _id, ...mouth }) => mouth),
+    guide: guide && guide.kind !== 'none' && model ? { kind: guide.kind, weight: guide.weight, end: guide.end, model } : null,
     look,
     levels,
   }
 }
 
 export function currentJob(): Job {
-  const { marks, look, levels, gaze } = get()
-  return jobOf(marks, look, levels, gaze)
+  const { marks, look, levels, gaze, guide, options } = get()
+  return jobOf(marks, look, levels, gaze, guide, options?.controlnets ?? [])
 }
 
 export function isEmpty(marks: Marks) {
@@ -220,6 +241,11 @@ export function setLevels(change: Partial<Levels>) {
   set({ levels: { ...get().levels, ...change } })
   schedulePreview()
   persist()
+}
+
+export function setGuide(change: Partial<GuideSettings>) {
+  set({ guide: { ...get().guide, ...change } })
+  schedulePreview()
 }
 
 export function setGaze(gaze: [number, number]) {

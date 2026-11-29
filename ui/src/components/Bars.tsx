@@ -1,4 +1,4 @@
-import { Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, ScanEye, Scissors, Smile, Spline, Trash2, Undo2, X } from 'lucide-react'
+import { Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, ScanEye, Scissors, Smile, Spline, Trash2, Undo2, Waypoints, X } from 'lucide-react'
 
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
@@ -67,6 +67,7 @@ export function TopBar() {
     { value: 'draft', label: <><Brush /> Draft</>, hint: 'What the model gets: the picture with the tools applied' },
     { value: 'levels', label: <><Layers /> Strength</>, hint: 'How strongly each place may be repainted (white: most)' },
   ]
+  if (draft?.guide) views.push({ value: 'guide', label: <><Waypoints /> Guide</>, hint: 'What the ControlNet follows' })
   if (seed !== null) views.push({ value: 'variant', label: `Variant ${seed}`, hint: 'The variant chosen below' })
 
   return (

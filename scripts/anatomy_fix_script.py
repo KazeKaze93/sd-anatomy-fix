@@ -49,9 +49,61 @@ class WebUIHost(web.Host):
         path = saved[0] if isinstance(saved, (tuple, list)) else saved
         return os.path.abspath(path or folder)
 
-    def inpaint(self, image, area, prompt, negative, strength, seed, model):
+    def controlnets(self):
+        """The ControlNet models the host's built-in ControlNet knows; none without it."""
+        try:
+            from lib_controlnet import global_state
+            global_state.update_controlnet_filenames()
+            return [name for name in global_state.get_all_controlnet_names() if name and name != "None"]
+        except Exception:
+            return []
+
+    @staticmethod
+    def _controlnet_runner():
+        """A script runner with the host's ControlNet in it and nothing else, reading its one
+        unit from script_args[0]. The other scripts of the page (ADetailer and the like)
+        must not take part in this pass, so the page's own runner is not used. A copy of the
+        ControlNet script is taken: its args_from and args_to belong to the page."""
+        import copy
+
+        found = None
+        for script in scripts.scripts_img2img.alwayson_scripts:
+            if script.title() == "ControlNet":
+                found = script
+                break
+        if found is None:
+            raise RuntimeError("The host's ControlNet is not loaded: the Guide needs it.")
+        mine = copy.copy(found)
+        mine.args_from, mine.args_to = 0, 1
+        # The host reports a failing script to its console and goes on without it. The step
+        # that hands the guide to the sampler is wrapped, so it is known whether it got done.
+        done = []
+
+        def before_sampling(p, *args, **kwargs):
+            type(found).process_before_every_sampling(mine, p, *args, **kwargs)
+            done.append(True)
+
+        mine.process_before_every_sampling = before_sampling
+        runner = scripts.ScriptRunner()
+        runner.alwayson_scripts = [mine]
+        runner.scripts = [mine]
+        return runner, done
+
+    @staticmethod
+    def _controlnet_unit(guide):
+        from lib_controlnet.external_code import ControlNetUnit
+
+        # The guide is the size of the picture; the "None" preprocessor crops it with the
+        # inpainting mask, as the picture is cropped for "only masked".
+        picture = np.ascontiguousarray(guide.image)
+        return ControlNetUnit(enabled=True, module="None", model=guide.model, weight=float(guide.weight),
+                              image={"image": picture, "mask": np.zeros_like(picture)},
+                              guidance_start=0.0, guidance_end=float(guide.end), pixel_perfect=False)
+
+    def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
         """One masked inpaint of the area, "only masked" at the chosen resolution, with the
-        loaded checkpoint. It waits its turn in the host's queue like a generation would."""
+        loaded checkpoint. It waits its turn in the host's queue like a generation would.
+        With a guide, the host's ControlNet follows it."""
         from modules.call_queue import queue_lock
 
         mask = Image.fromarray(area.astype(np.uint8) * 255, "L")
@@ -77,16 +129,24 @@ class WebUIHost(web.Host):
                 do_not_save_samples=True,
                 do_not_save_grid=True,
             )
-            # No scripts of the page take part in this pass. reForge still reads p.scripts, so
-            # it gets a runner with nothing in it rather than None.
-            p.scripts = scripts.ScriptRunner()
-            p.script_args = []
+            done = None
+            if guide is not None:
+                p.scripts, done = self._controlnet_runner()
+                p.script_args = [self._controlnet_unit(guide)]
+            else:
+                # No scripts of the page take part in this pass. reForge still reads
+                # p.scripts, so it gets a runner with nothing in it rather than None.
+                p.scripts = scripts.ScriptRunner()
+                p.script_args = []
             shared.state.begin(job="anatomy_fix")
             try:
                 processed = processing.process_images(p)
             finally:
                 shared.state.end()
                 p.close()
+            # A pass meant to follow a guide must not pass for one that did.
+            if done is not None and not done:
+                raise RuntimeError("ControlNet did not take part in the pass; see the host's console.")
         if not processed.images:
             raise RuntimeError("The model pass gave no image.")
         out = processed.images[0].convert("RGB")

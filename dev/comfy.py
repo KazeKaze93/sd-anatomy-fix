@@ -96,11 +96,15 @@ def txt2img(prompt, negative, seed, width, height, steps=28, cfg=5.0):
     return run(graph)[0]
 
 
+UNION_TYPES = {"depth": "depth", "skeleton": "openpose", "outline": "canny/lineart/anime_lineart/mlsd"}
+
+
 def inpaint(draft, mask, prompt, negative, strength, seed, side=1024, pad=48, blur=6, steps=28, cfg=5.0,
-            levels=None):
+            levels=None, guide=None):
     """levels: a float map of the denoise each pixel may take (strength.png). With it the
     pass runs through Differential Diffusion at the map's highest value, and `strength`
-    is ignored."""
+    is ignored. guide: a passes.Guide, applied with ControlNetApplyAdvanced; a union model
+    (its name says "union" or "promax") is told which kind of guide it gets."""
     crop, crop_mask, box = passes.crop(draft, mask, side, pad, blur)
     if levels is not None:
         # The map, scaled so its top is 1, is the mask Differential Diffusion reads.
@@ -119,6 +123,23 @@ def inpaint(draft, mask, prompt, negative, strength, seed, side=1024, pad=48, bl
     graph["5"] = {"class_type": "LoadImageMask", "inputs": {"image": name_mask, "channel": "red"}}
     graph["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["4", 0], "vae": ["1", 2]}}
     graph["7"] = {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["6", 0], "mask": ["5", 0]}}
+    if guide is not None:
+        x0, y0, size = box
+        piece = cv2.resize(guide.image[y0:y0 + size, x0:x0 + size], (side, side), interpolation=cv2.INTER_LINEAR)
+        graph["20"] = {"class_type": "LoadImage", "inputs": {"image": upload(piece, "af_guide.png")}}
+        graph["21"] = {"class_type": "ControlNetLoader", "inputs": {"control_net_name": guide.model}}
+        net = ["21", 0]
+        name = guide.model.lower()
+        if "union" in name or "promax" in name:
+            graph["22"] = {"class_type": "SetUnionControlNetType",
+                           "inputs": {"control_net": net, "type": UNION_TYPES[guide.kind]}}
+            net = ["22", 0]
+        graph["23"] = {"class_type": "ControlNetApplyAdvanced",
+                       "inputs": {"positive": ["2", 0], "negative": ["3", 0], "control_net": net, "image": ["20", 0],
+                                  "strength": guide.weight, "start_percent": 0.0, "end_percent": guide.end,
+                                  "vae": ["1", 2]}}
+        graph["9"]["inputs"]["positive"] = ["23", 0]
+        graph["9"]["inputs"]["negative"] = ["23", 1]
     result = run(graph)[0]
     return passes.paste(draft, result, mask, box, blur)
 
