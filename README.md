@@ -8,6 +8,8 @@ ADetailer finds an area by itself and regenerates it. Anatomy Fix does the oppos
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
+New to it? The step-by-step guide to every tool: [Anatomy Fix: the complete guide](https://civitai.com/articles/40177) on Civitai.
+
 ## The idea
 
 Image models get anatomy wrong in predictable ways, and regenerating the area usually gives a different mistake instead of a correct hand. Finding the problem is not the hard part, and neither is generation. The hard part is what to put inside the mask so that the model cannot get the count, the position and the symmetry wrong.
