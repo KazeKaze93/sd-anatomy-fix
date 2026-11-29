@@ -1,7 +1,7 @@
 [project]
 name = "sd-anatomy-fix"
 description = "Fixes the anatomy mistakes of image models by hand: extra, fused or missing fingers and toes, limbs, mismatched eyes, teeth, paired details. You mark the spot and pick the tool; the model blends it in."
-version = "0.1.0"
+version = "0.2.0"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
 dependencies = ["numpy", "opencv-python", "Pillow>=9.2"]
