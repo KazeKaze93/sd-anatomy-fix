@@ -98,20 +98,25 @@ class NodeJobTest(unittest.TestCase):
         self.assertTrue(torch.allclose(draft, image, atol=1 / 255.0))
         self.assertEqual(float(mask.sum()), 0.0)
 
-    def test_differential_mask(self):
-        nodes = load_nodes()
-        if nodes is None:
-            self.skipTest("torch is not installed")
+
+class SoftMaskTest(unittest.TestCase):
+    def test_soft_mask(self):
+        from anatomy_fix import passes
         levels = np.zeros((60, 60), np.float32)
         levels[20:40, 20:40] = 0.5
         levels[25:35, 25:35] = 0.8
         area = levels > 0.02
-        mask = nodes.differential_mask(area, levels, 0.5)
+        mask = passes.soft_mask(area, levels, 0.5)
         self.assertAlmostEqual(float(mask[30, 30]), 1.0, places=5)  # above the pass's level: full
         self.assertAlmostEqual(float(mask[22, 22]), 1.0, places=5)  # at it: full
         self.assertEqual(float(mask[5, 5]), 0.0)                    # outside: untouched
-        low = nodes.differential_mask(area, levels, 1.0)
-        self.assertAlmostEqual(float(low[22, 22]), 0.5, places=5)   # half the level: half the steps
+        low = passes.soft_mask(area, levels, 1.0)
+        self.assertAlmostEqual(float(low[22, 22]), 0.5, places=5)   # half the level: half as much
+
+    def test_model_setting(self):
+        self.assertIs(web.clean_model({})["soft"], False)
+        self.assertIs(web.clean_model({"soft": True})["soft"], True)
+        self.assertIs(web.clean_model({"soft": "yes"})["soft"], False)
 
 
 if __name__ == "__main__":

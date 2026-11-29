@@ -121,6 +121,8 @@ export interface Model {
   blur: number
   count: number
   seed: number
+  /** Soft edges: each pixel repainted as strongly as the strength map says. */
+  soft: boolean
 }
 
 export interface Prompts {
@@ -153,6 +155,8 @@ export interface Settings {
 export interface Options {
   samplers: string[]
   canInpaint: boolean
+  /** The host can repaint by the strength map (soft inpainting). */
+  canSoften?: boolean
   host: string
   controlnets: string[]
   settings: Settings

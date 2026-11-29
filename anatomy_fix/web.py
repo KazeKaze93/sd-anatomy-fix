@@ -45,7 +45,7 @@ MISSING_PAGE = ("<html><body style='font-family:sans-serif;background:#111;color
 
 MODEL_DEFAULTS = {
     "steps": 28, "cfg": 5.0, "sampler": "Euler a", "resolution": 1024, "padding": 48, "blur": 6, "count": 4,
-    "seed": -1,
+    "seed": -1, "soft": False,
 }
 LIMITS = {
     "steps": (4, 80), "cfg": (1.0, 15.0), "resolution": (512, 1536), "padding": (8, 256), "blur": (0, 32),
@@ -195,6 +195,8 @@ def clean_model(given):
     for key, default in MODEL_DEFAULTS.items():
         if key == "sampler":
             model[key] = str(given.get(key) or default)
+        elif key == "soft":
+            model[key] = given.get(key) is True
         else:
             model[key] = _number(given.get(key), default, LIMITS[key], whole=key != "cfg")
     for key in ("prompt", "background", "negative"):
@@ -418,7 +420,8 @@ class Host(object):
 
     def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
         """One masked inpaint: RGB uint8 in and out, `area` a bool mask. `guide`: a
-        passes.Guide to follow with a ControlNet, or None."""
+        passes.Guide to follow with a ControlNet, or None. `model["levels"]`, when not None,
+        is the strength map: repaint each pixel as strongly as it says (passes.soft_mask)."""
         raise RuntimeError("The model pass is not available in this host.")
 
     def samplers(self):
@@ -431,6 +434,10 @@ class Host(object):
     def can_inpaint(self):
         return False
 
+    def can_soften(self):
+        """True when the host can repaint each pixel by the strength map (soft edges)."""
+        return False
+
     def busy(self):
         """True while the host is generating something of the user's: a run waits for it
         between passes rather than taking the GPU from under it."""
@@ -439,6 +446,7 @@ class Host(object):
 
 def answer_options(host):
     return 200, {"samplers": host.samplers(), "canInpaint": host.can_inpaint(), "host": host.name,
+                 "canSoften": host.can_soften(),
                  "controlnets": host.controlnets(),
                  "settings": load_settings(), "defaults": {"model": MODEL_DEFAULTS, "look": J.LOOK,
                                                            "levels": J.LEVELS},
@@ -558,8 +566,10 @@ def answer_run(body, host):
     def inpaint(image, area, prompt, negative, strength, this_seed, guide=None):
         while host.busy() and not run.stopped:
             time.sleep(0.5)
-        # A small area gets a wider padding, so the model sees what is around it.
-        settings = dict(model, padding=passes.context_padding(area, model["padding"]))
+        # A small area gets a wider padding, so the model sees what is around it. With soft
+        # edges on, the host also gets the strength map, to repaint each pixel by it.
+        settings = dict(model, padding=passes.context_padding(area, model["padding"]),
+                        levels=built.levels if model["soft"] else None)
         if guide is not None:
             return host.inpaint(image, area, prompt, negative, strength, this_seed, settings, guide=guide)
         return host.inpaint(image, area, prompt, negative, strength, this_seed, settings)

@@ -72,7 +72,7 @@ Planned interface behavior:
 git clone https://github.com/KazeKaze93/sd-anatomy-fix extensions/sd-anatomy-fix
 ```
 
-Restart the WebUI. A hand icon appears in the row of tools under Generate, and a ✋ button under the gallery: both open the editor on the image the gallery shows. **To gallery** puts the chosen variant back, **Save** saves it the way the WebUI saves its own images. The Guide uses the ControlNet built into Forge and reForge and its models in `models/ControlNet`; a union model (xinsir promax) covers depth, skeleton and outline.
+Restart the WebUI. A hand icon appears in the row of tools under Generate, and a ✋ button under the gallery: both open the editor on the image the gallery shows. **To gallery** puts the chosen variant back, **Save** saves it the way the WebUI saves its own images. The Guide uses the ControlNet built into Forge and reForge and its models in `models/ControlNet`; a union model (xinsir promax) covers depth, skeleton and outline. **Soft edges** (under Model pass, where the host has soft inpainting: AUTOMATIC1111 1.8+, Forge, reForge) repaints each pixel as strongly as the Strength view shows, so the drawn parts fade into the picture instead of ending at the edge of a patch.
 
 ![The editor: one bone stroke over the place of a missing finger](docs/images/editor.jpg)
 

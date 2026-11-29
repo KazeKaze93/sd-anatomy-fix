@@ -72,16 +72,6 @@ def _differential(model):
     return DifferentialDiffusion().apply(model)[0]
 
 
-def differential_mask(area, levels, strength, blur=6.0):
-    # type: (np.ndarray, np.ndarray, float, float) -> np.ndarray
-    """What Differential Diffusion reads for one pass, 0..1 over the whole picture: the
-    strength map as a share of the pass's denoise, inside the area's soft edge. A pixel at the
-    pass's level or above is repainted at the full denoise, one at half of it for half the
-    steps, so the drawn part fades into the picture instead of ending at a hard line."""
-    share = np.clip(levels / max(float(strength), 1e-6), 0.0, 1.0)
-    return np.minimum(P.soft_edge(area, blur), share).astype(np.float32)
-
-
 def build_frames(image, layout, unique_id=None):
     """The editor's job built on each frame of the batch: (rgb, Built) pairs. The first
     frame is kept for the editor opened on this node."""
@@ -136,7 +126,7 @@ class Pass(object):
         piece, mask, box = P.crop(image, area, self.resolution, pad, 6.0)
         x0, y0, size = box
         if self.differential:
-            given = differential_mask(area, self.levels, strength)[y0:y0 + size, x0:x0 + size]
+            given = P.soft_mask(area, self.levels, strength)[y0:y0 + size, x0:x0 + size]
             mask = (np.clip(cv2.resize(given, (self.resolution, self.resolution), interpolation=cv2.INTER_LINEAR),
                             0, 1) * 255).astype(np.uint8)
         pixels = torch.from_numpy(piece.astype(np.float32) / 255.0)[None]

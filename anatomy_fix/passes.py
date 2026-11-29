@@ -132,6 +132,17 @@ def soft_edge(area, blur):
     return np.maximum(soft, area.astype(np.float32))
 
 
+def soft_mask(area, levels, strength, blur=6.0):
+    # type: (np.ndarray, np.ndarray, float, float) -> np.ndarray
+    """A soft mask for one pass, 0..1 over the whole picture: the strength map as a share
+    of the pass's strength, inside the area's soft edge. Differential Diffusion (ComfyUI) and
+    soft inpainting (the A1111 family) read it per pixel: a pixel at the pass's level or above
+    is repainted fully, one at half of it about half as much, so the drawn part fades into
+    the picture instead of ending at a hard line."""
+    share = np.clip(levels / max(float(strength), 1e-6), 0.0, 1.0)
+    return np.minimum(soft_edge(area, blur), share).astype(np.float32)
+
+
 def crop(image, area, side=1024, pad=48, blur=6.0):
     # type: (np.ndarray, np.ndarray, int, int, float) -> Tuple[np.ndarray, np.ndarray, Tuple[int, int, int]]
     """The square the model works on: (image at side x side, its mask as uint8 0..255,
