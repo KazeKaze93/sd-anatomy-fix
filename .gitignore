@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+user_settings.json
+user_settings.json.tmp
+saved/

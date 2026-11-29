@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from anatomy_fix import bones as B  # noqa: E402
 from anatomy_fix import donor as D  # noqa: E402
 from anatomy_fix import erase as E  # noqa: E402
+from anatomy_fix import job as J  # noqa: E402
 from anatomy_fix import passes as P  # noqa: E402
 from anatomy_fix import split as SP  # noqa: E402
 from anatomy_fix import variants as V  # noqa: E402
@@ -181,6 +182,57 @@ class PassesTest(unittest.TestCase):
         far = np.ones((300, 400), bool)
         far[60:190, 160:300] = False
         self.assertTrue((out[far] == img[far]).all())
+
+
+class JobTest(unittest.TestCase):
+    def job(self):
+        bones = hand_bones()
+        return {
+            "mask": [{"points": [[150, 75], [150, 130]], "width": 100}],  # over the fingers, not the palm
+            "bones": [{"points": b.points.tolist(), "width": b.width} for b in bones],
+            "look": {"outline": 1.5},
+        }
+
+    def test_paint_mask_erase_stroke_takes_away(self):
+        m = J.paint_mask((100, 100), [{"points": [[10, 50], [90, 50]], "width": 20},
+                                      {"points": [[50, 30], [50, 70]], "width": 10, "erase": True}])
+        self.assertTrue(m[50, 20])
+        self.assertFalse(m[50, 50])
+
+    def test_build_bones_with_mask(self):
+        img = scene()
+        built = J.build(img, self.job())
+        self.assertEqual(built.draft.shape, img.shape)
+        roles = [p.role for p in built.plan()]
+        self.assertEqual(roles, ["background", "subject"])
+        self.assertEqual(built.counting(img)["expected"], 5)
+
+    def test_build_erase_only(self):
+        img = scene()
+        built = J.build(img, {"mask": [{"points": [[150, 250]], "width": 40}]})
+        self.assertEqual([p.role for p in built.plan()], ["background"])
+        self.assertIsNone(built.counting(img))
+
+    def test_build_nothing(self):
+        built = J.build(scene(), {})
+        self.assertEqual(built.plan(), [])
+
+    def test_run_ranks_by_tips(self):
+        img = scene()
+        built = J.build(img, self.job())
+        calls = []
+
+        def inpaint(image, area, prompt, negative, strength, seed):
+            calls.append((prompt, negative, round(strength, 2), seed))
+            if seed == 7:  # this seed loses a finger
+                return B.draft(img, hand_bones()[:4], outline=1.5)
+            return image
+
+        variants = J.run(img, built, inpaint, count=2, seed=7, prompt="hand", background="sky", negative="bad")
+        self.assertEqual([v.seed for v in variants], [8, 7])
+        self.assertEqual(variants[0].tips, 5)
+        self.assertEqual(calls[0][:2], ("sky", "bad, hand, hands, fingers, arm"))
+        self.assertEqual(calls[1][0], "hand")
 
 
 if __name__ == "__main__":

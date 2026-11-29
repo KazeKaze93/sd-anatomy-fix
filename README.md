@@ -2,7 +2,7 @@
 
 ADetailer finds an area by itself and regenerates it. Anatomy Fix does the opposite: you mark the spot and say what should be there, and the model only blends it in.
 
-> **Status: design stage, nothing implemented yet.** This repository holds the plan. None of the approaches below has been tested. See [ROADMAP.md](ROADMAP.md).
+> **Status: in development, not released.** Bones, Erase, Split, Donor (copy), the fan preset, Variants by tip count and the editor work in reForge; tested on anime pictures only. Eyes, Guide, limbs, 3D and the ComfyUI node are not done yet. See [ROADMAP.md](ROADMAP.md).
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
