@@ -61,7 +61,7 @@ export const POSES: Record<'hand' | 'foot', Record<string, [number[], number]>> 
 
 const LOOK: Look = { outline: 0, shading: 0.6, surface: 0.5, depth: 0.5, lash: 0.3, color: null }
 const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.45, eye: 0.5, teeth: 0.45 }
-const MODEL: Model = { steps: 28, cfg: 5, sampler: 'Euler a', resolution: 1024, padding: 48, blur: 6, count: 4, seed: -1 }
+const MODEL: Model = { steps: 28, cfg: 5, sampler: 'Euler a', resolution: 1024, padding: 48, blur: 6, count: 4, seed: -1, soft: false }
 const TOOLS: ToolSettings = {
   brush: 40,
   erase: false,

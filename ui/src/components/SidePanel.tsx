@@ -311,6 +311,9 @@ function RunSection() {
         </Field>
       )}
       <SliderField label="Resolution" hint="The side of the square the model works on around the mask." value={model.resolution} min={512} max={1536} step={64} format={(v) => `${v}px`} onChange={(resolution) => setModel({ resolution })} />
+      {options?.canSoften && (
+        <SwitchField label="Soft edges" hint="Repaint each pixel as strongly as the Strength view shows, with the host's soft inpainting, so the drawn parts fade into the picture at their edges." checked={!!model.soft} onChange={(soft) => setModel({ soft })} />
+      )}
 
       {draft && (
         <div className="rounded-md border px-2.5 py-2 text-xs text-muted-foreground">

@@ -100,4 +100,4 @@ N results per run, sorted without neural networks. A hint, not a judge. No depen
 - [x] AUTOMATIC1111 / Forge / reForge extension (checked on reForge)
 - [x] ComfyUI node (9)
 - [x] ComfyUI: a Draft node (the draft, the mask and the strength map, no pass) and Differential Diffusion in the node's pass
-- [ ] Differential Diffusion in the A1111 family (soft inpainting)
+- [x] Soft edges in the A1111 family: the pass repaints by the strength map with the host's soft inpainting (checked on reForge)

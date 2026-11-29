@@ -23,7 +23,15 @@ if _BASE not in sys.path:
 for _name in [n for n in sys.modules if n == "anatomy_fix" or n.startswith("anatomy_fix.")]:
     del sys.modules[_name]
 
+from anatomy_fix import passes as P  # noqa: E402
 from anatomy_fix import web  # noqa: E402
+
+# The host's soft inpainting (extensions-builtin/soft-inpainting in A1111 1.8+, Forge and
+# reForge), and its arguments: enabled, then its own defaults for schedule bias, preservation
+# strength, transition contrast boost, mask influence, difference threshold and difference
+# contrast.
+SOFT_TITLE = "Soft Inpainting"
+SOFT_ARGS = [True, 1.0, 0.5, 4.0, 0.0, 0.5, 2.0]
 
 
 class WebUIHost(web.Host):
@@ -59,35 +67,57 @@ class WebUIHost(web.Host):
             return []
 
     @staticmethod
-    def _controlnet_runner():
-        """A script runner with the host's ControlNet in it and nothing else, reading its one
-        unit from script_args[0]. The other scripts of the page (ADetailer and the like)
-        must not take part in this pass, so the page's own runner is not used. A copy of the
-        ControlNet script is taken: its args_from and args_to belong to the page."""
+    def _host_script(title):
+        """The page's img2img script of that title, or None."""
+        for script in scripts.scripts_img2img.alwayson_scripts:
+            if script.title() == title:
+                return script
+        return None
+
+    def can_soften(self):
+        return self._host_script(SOFT_TITLE) is not None
+
+    def _runner(self, guide, soft):
+        """A script runner with only the host scripts this pass needs: its ControlNet for a
+        guide, its soft inpainting for soft edges. The other scripts of the page (ADetailer
+        and the like) must not take part in this pass, so the page's own runner is not used.
+        Copies of the scripts are taken: their args_from and args_to belong to the page.
+        Returns (runner, script_args, done): `done` gets an entry when ControlNet has handed
+        the guide to the sampler."""
         import copy
 
-        found = None
-        for script in scripts.scripts_img2img.alwayson_scripts:
-            if script.title() == "ControlNet":
-                found = script
-                break
-        if found is None:
-            raise RuntimeError("The host's ControlNet is not loaded: the Guide needs it.")
-        mine = copy.copy(found)
-        mine.args_from, mine.args_to = 0, 1
-        # The host reports a failing script to its console and goes on without it. The step
-        # that hands the guide to the sampler is wrapped, so it is known whether it got done.
-        done = []
-
-        def before_sampling(p, *args, **kwargs):
-            type(found).process_before_every_sampling(mine, p, *args, **kwargs)
-            done.append(True)
-
-        mine.process_before_every_sampling = before_sampling
         runner = scripts.ScriptRunner()
-        runner.alwayson_scripts = [mine]
-        runner.scripts = [mine]
-        return runner, done
+        mine, args, done = [], [], []
+        if guide is not None:
+            found = self._host_script("ControlNet")
+            if found is None:
+                raise RuntimeError("The host's ControlNet is not loaded: the Guide needs it.")
+            net = copy.copy(found)
+            net.args_from, net.args_to = len(args), len(args) + 1
+            args.append(self._controlnet_unit(guide))
+
+            # The host reports a failing script to its console and goes on without it. The
+            # step that hands the guide to the sampler is wrapped, so it is known whether it
+            # got done.
+            def before_sampling(p, *given, **kwargs):
+                type(found).process_before_every_sampling(net, p, *given, **kwargs)
+                done.append(True)
+
+            net.process_before_every_sampling = before_sampling
+            mine.append(net)
+        if soft:
+            found = self._host_script(SOFT_TITLE)
+            if found is None:
+                raise RuntimeError("The host has no soft inpainting: turn Soft edges off.")
+            # A fresh one: it keeps the masks and overlays of its pass on itself.
+            fresh = type(found)()
+            fresh.filename, fresh.alwayson = found.filename, True
+            fresh.args_from, fresh.args_to = len(args), len(args) + len(SOFT_ARGS)
+            args.extend(SOFT_ARGS)
+            mine.append(fresh)
+        runner.alwayson_scripts = mine
+        runner.scripts = list(mine)
+        return runner, args, done
 
     @staticmethod
     def _controlnet_unit(guide):
@@ -103,10 +133,18 @@ class WebUIHost(web.Host):
     def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
         """One masked inpaint of the area, "only masked" at the chosen resolution, with the
         loaded checkpoint. It waits its turn in the host's queue like a generation would.
-        With a guide, the host's ControlNet follows it."""
+        With a guide, the host's ControlNet follows it. With the strength map in
+        `model["levels"]`, the mask is the soft mask of the pass and the host's soft inpainting
+        repaints each pixel as strongly as it says."""
         from modules.call_queue import queue_lock
 
-        mask = Image.fromarray(area.astype(np.uint8) * 255, "L")
+        levels = model.get("levels")
+        soft = levels is not None
+        if soft:
+            given = P.soft_mask(area, levels, strength, float(model["blur"]))
+            mask = Image.fromarray((given * 255).round().astype(np.uint8), "L")
+        else:
+            mask = Image.fromarray(area.astype(np.uint8) * 255, "L")
         with queue_lock:
             p = processing.StableDiffusionProcessingImg2Img(
                 sd_model=shared.sd_model,
@@ -129,15 +167,9 @@ class WebUIHost(web.Host):
                 do_not_save_samples=True,
                 do_not_save_grid=True,
             )
-            done = None
-            if guide is not None:
-                p.scripts, done = self._controlnet_runner()
-                p.script_args = [self._controlnet_unit(guide)]
-            else:
-                # No scripts of the page take part in this pass. reForge still reads
-                # p.scripts, so it gets a runner with nothing in it rather than None.
-                p.scripts = scripts.ScriptRunner()
-                p.script_args = []
+            # Only the scripts this pass needs take part. reForge reads p.scripts, so a pass
+            # with none gets a runner with nothing in it rather than None.
+            p.scripts, p.script_args, done = self._runner(guide, soft)
             shared.state.begin(job="anatomy_fix")
             try:
                 processed = processing.process_images(p)
@@ -145,7 +177,7 @@ class WebUIHost(web.Host):
                 shared.state.end()
                 p.close()
             # A pass meant to follow a guide must not pass for one that did.
-            if done is not None and not done:
+            if guide is not None and not done:
                 raise RuntimeError("ControlNet did not take part in the pass; see the host's console.")
         if not processed.images:
             raise RuntimeError("The model pass gave no image.")
