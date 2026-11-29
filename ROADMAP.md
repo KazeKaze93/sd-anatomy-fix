@@ -13,7 +13,7 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 - [x] **6. Guide** (ControlNet).
 - [x] **7. Limbs:** Bones with a joint, Erase (large).
 - [x] **8. 3D** (the most expensive, last).
-- [ ] **9. ComfyUI node, documentation, release.** Node and documentation done; release waits.
+- [x] **9. ComfyUI node, documentation, release.** Released as 0.1.0.
 
 ## Pipeline
 
