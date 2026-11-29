@@ -15,9 +15,12 @@ from .common import LUMA, disk_pixels, line_color, middle_color, polygon_mask  #
 from .erase import erase as erase_area
 
 # Shape of each preset. taper: width at the tip as a share of the width at the base.
+# Shape of each preset. taper: width at the tip as a share of the width at the base.
+# joint: how much wider the bone is at each of its inner points (an elbow, a knee).
 PRESETS = {
-    "finger": {"taper": 0.78},
-    "toe": {"taper": 0.92},
+    "finger": {"taper": 0.78, "joint": 0.0},
+    "toe": {"taper": 0.92, "joint": 0.0},
+    "limb": {"taper": 0.6, "joint": 0.08},
 }  # type: Dict[str, Dict[str, float]]
 
 class Bone(object):
@@ -26,6 +29,8 @@ class Bone(object):
     points  n x 2 (x, y) in image pixels, from the base to the tip; two points or more
     width   thickness at the base, in pixels
     taper   width at the tip as a share of `width`; None takes the preset's
+    preset  finger, toe, or limb: an arm or a leg from shoulder (hip) through elbow (knee)
+            to wrist (ankle), its inner points the joints, a little wider there
     """
 
     def __init__(self, points, width, taper=None, preset="finger"):
@@ -33,7 +38,9 @@ class Bone(object):
         if len(self.points) < 2:
             raise ValueError("a bone needs two points or more")
         self.width = float(width)
-        self.taper = float(PRESETS[preset]["taper"] if taper is None else taper)
+        self.preset = preset if preset in PRESETS else "finger"
+        self.taper = float(PRESETS[self.preset]["taper"] if taper is None else taper)
+        self.joint = float(PRESETS[self.preset].get("joint", 0.0))
 
     def length(self):
         return float(np.linalg.norm(np.diff(self.points, axis=0), axis=1).sum())
@@ -60,6 +67,11 @@ def _shape(bone, xs, ys):
         dist = np.hypot(ox - t * dx, oy - t * dy)
         s = (starts[i] + t) / max(total, 1e-6)
         radius = 0.5 * bone.width * (1.0 - (1.0 - bone.taper) * s)
+        if bone.joint > 0 and len(pts) > 2:
+            # Wider at the joints, the inner points of the stroke.
+            for j in range(1, len(pts) - 1):
+                sj = starts[j] / max(total, 1e-6)
+                radius = radius * (1.0 + bone.joint * np.exp(-((s - sj) / 0.16) ** 2))
         here = radius - dist
         better = here > depth
         depth = np.where(better, here, depth)

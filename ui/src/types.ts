@@ -8,7 +8,7 @@ export interface MaskStroke {
   erase: boolean
 }
 
-export type Preset = 'finger' | 'toe'
+export type Preset = 'finger' | 'toe' | 'limb'
 
 export interface BoneItem {
   id: string
@@ -84,6 +84,8 @@ export interface Look {
   surface: number
   depth: number
   lash: number
+  /** The drawn fingers' (or limb's) color; null samples it next to the bones. */
+  color: [number, number, number] | null
 }
 
 export interface Levels {

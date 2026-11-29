@@ -2,7 +2,7 @@
 
 ADetailer finds an area by itself and regenerates it. Anatomy Fix does the opposite: you mark the spot and say what should be there, and the model only blends it in.
 
-> **Status: in development, not released.** Bones, Erase, Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Guide (ControlNet: depth, skeleton, outline), Variants by tip count, eye symmetry and likeness of copies, and the editor work in reForge; tested on anime pictures only. Limbs, 3D and the ComfyUI node are not done yet. See [ROADMAP.md](ROADMAP.md).
+> **Status: in development, not released.** Bones (fingers, toes, limbs with a joint), Erase (small and large), Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Guide (ControlNet: depth, skeleton, outline), Variants by tip count, eye symmetry and likeness of copies, and the editor work in reForge; tested on anime pictures only. 3D and the ComfyUI node are not done yet. See [ROADMAP.md](ROADMAP.md).
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
@@ -52,7 +52,7 @@ Planned interface behavior:
 
 - **Mirror for eyes works front-facing only.** In three-quarter and profile views the far eye is narrower and smaller; use Template there.
 - **The eye Template is a plain drawn eye.** At the default strength (0.5) the model pass turns it into an eye in the picture's style and keeps its shape, the place of the iris and the gaze; at lower strengths more of the plain drawing stays. The lids and the iris size must be set to match the healthy eye. Name the eye color in the prompt, or the pass may change it. Where a healthy eye exists and the face is seen from the front, Donor with Mirror gives a closer match.
-- **Limbs are the riskiest part.** The area is large, and a rough draft carries clothing folds and perspective poorly. Guide matters most here.
+- **Limbs are the riskiest part.** An arm redrawn in a new pose came out in every variant, but the erased strip where the old arm lay is filled from the background prompt: next to the body it can turn into a hedge or a wall. Mask only the arm, name what is behind it, and pick among the variants: there is no tip count to rank limbs by. Pick the limb's color when it is a sleeve: the sample next to the stroke is often skin or background.
 - **Small areas (tens of pixels) fix poorly** with any approach.
 - **Small details need room around them.** A button or an earring is shown to the model in a square of at least 320 pixels of the picture, so that it sees the coat or the ear around it; in a tighter square it paints what the prompt names (a face, skin) into the patch. Outline a donor fragment tightly: what lies around it inside the outline comes along.
 - **Ranking paired details is a weak hint.** The copy and its fragment sit on different backgrounds (hair by one ear, skin by the other), and the likeness is judged in gray: a copy in a slightly different color can come out on top.

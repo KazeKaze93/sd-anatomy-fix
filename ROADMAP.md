@@ -11,7 +11,7 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 - [x] **4. Eyes:** Donor (mirror), Template (eye), gaze direction, Variants by symmetry.
 - [x] **5. Paired details, teeth, ears, feet:** on the same Donor and Template. Feet use the toe preset and the foot fan of Bones; ears and paired details use Donor with Mirror or Copy again; teeth have a Template of their own.
 - [x] **6. Guide** (ControlNet).
-- [ ] **7. Limbs:** Bones with a joint, Erase (large).
+- [x] **7. Limbs:** Bones with a joint, Erase (large).
 - [ ] **8. 3D** (the most expensive, last).
 - [ ] **9. ComfyUI node, documentation, release.**
 
@@ -32,7 +32,7 @@ Tapered drafts along the user's bone strokes, in a color sampled nearby (skin or
 
 - [x] Finger (1, 2)
 - [x] Toe (2)
-- [ ] Two-segment limb with a joint (7)
+- [x] Two-segment limb with a joint (7)
 - [x] Fan of five: hand, foot (2)
 
 ### Erase
@@ -40,7 +40,7 @@ Tapered drafts along the user's bone strokes, in a color sampled nearby (skin or
 Removes what should not be there. No dependencies.
 
 - [x] Small area: fill with the surrounding surface (2)
-- [ ] Large area: model pass at high denoise over the erased place (7)
+- [x] Large area: model pass at high denoise over the erased place (7)
 
 ### Split
 

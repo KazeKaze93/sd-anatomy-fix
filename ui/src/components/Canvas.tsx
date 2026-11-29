@@ -72,6 +72,25 @@ export function simplify(points: Point[], tolerance: number): Point[] {
   return [...left.slice(0, -1), ...right]
 }
 
+/** A stroke cut to three points: its ends and the joint between them, where it bends most,
+ * or its middle when it runs straight. */
+export function withJoint(points: Point[]): Point[] {
+  const [a, b] = [points[0], points[points.length - 1]]
+  const length = Math.max(dist(a, b), 1e-6)
+  let far = -1
+  let at = -1
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i]
+    const d = Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / length
+    if (d > far) {
+      far = d
+      at = i
+    }
+  }
+  const joint: Point = at > 0 && far > length * 0.05 ? points[at] : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  return [round(a), round(joint), round(b)]
+}
+
 /** The donor that is still being set up, if any: its outline, then its two lines. */
 export function pendingDonor(marks: Marks): DonorItem | undefined {
   const last = marks.donors[marks.donors.length - 1]
@@ -173,7 +192,7 @@ function movePoint(marks: Marks, grip: Grip, to: Point): Marks {
 
 function hint(tool: string, marks: Marks, canRun: boolean): string {
   if (tool === 'mask') return 'Paint over the bad area. Alt or the eraser takes paint away.'
-  if (tool === 'bones') return 'Drag from the base of each finger to its tip: one stroke per finger.'
+  if (tool === 'bones') return 'Drag from the base of each finger to its tip, one stroke per finger; a limb from shoulder (hip) through elbow (knee) to wrist (ankle).'
   if (tool === 'fan') return 'Drag from the wrist to the tip of the middle finger (heel to second toe for a foot).'
   if (tool === 'split') return 'Drag along where two fused fingers should part, from the web towards the tips.'
   if (tool === 'teeth') return 'Drag from one corner of the open mouth to the other, then set the lips with Move.'
@@ -345,7 +364,9 @@ export function Canvas() {
     if (points.length < 2 || dist(points[0], points[points.length - 1]) * view.scale < 6) return
     const ends: Line = [round(points[0]), round(points[points.length - 1])]
     if (tool === 'bones') {
-      const bone = { id: newId(), points: simplify(points, tools.width / 2), width: tools.width, preset: tools.preset }
+      // A limb keeps its joint: the point the stroke bends at, or its middle when it runs straight.
+      const shape = tools.preset === 'limb' ? withJoint(points) : simplify(points, tools.width / 2)
+      const bone = { id: newId(), points: shape, width: tools.width, preset: tools.preset }
       edit((m) => ({ ...m, bones: [...m.bones, bone] }))
       useStore.setState({ selected: bone.id })
     } else if (tool === 'fan') {
