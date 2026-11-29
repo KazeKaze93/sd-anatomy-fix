@@ -1,0 +1,172 @@
+"""ComfyUI node: place it after VAE Decode.
+
+What to fix is set in the editor (the "Open editor" button on the node), which keeps the
+whole job in the node's hidden `layout` widget. The node builds the draft from it and runs
+the same passes the A1111 family runs: a background pass over what was erased, then the pass
+over the drawn parts, with a ControlNet when a guide is set and a ControlNet is connected.
+It returns the variants best first, the draft, and the mask of the worked area.
+"""
+import json
+
+import cv2
+import numpy as np
+import torch
+from PIL import Image
+
+from .anatomy_fix import job as J
+from .anatomy_fix import passes as P
+from .anatomy_fix import web
+
+# What the guide kinds are to a union ControlNet (comfy/cldm/control_types.py).
+UNION_TYPES = {"depth": "depth", "skeleton": "openpose", "outline": "canny/lineart/anime_lineart/mlsd"}
+
+
+def read_job(layout):
+    """The job the editor wrote into the layout widget, cleaned as the routes clean it."""
+    try:
+        data = json.loads(layout) if layout else {}
+    except (TypeError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    return web.clean_job(data.get("job"))
+
+
+def _sampler_choices():
+    try:
+        import comfy.samplers
+        return comfy.samplers.KSampler.SAMPLERS, comfy.samplers.KSampler.SCHEDULERS
+    except ImportError:  # outside ComfyUI
+        return ["euler_ancestral"], ["normal"]
+
+
+def _encode(clip, text):
+    import nodes
+    return nodes.CLIPTextEncode().encode(clip, text)[0]
+
+
+def _union(control_net, kind):
+    """A union ControlNet told which kind of guide it gets; others are left as they are."""
+    try:
+        from comfy.cldm.control_types import UNION_CONTROLNET_TYPES
+    except ImportError:
+        return control_net
+    number = UNION_CONTROLNET_TYPES.get(UNION_TYPES.get(kind, ""), -1)
+    net = control_net.copy()
+    net.set_extra_arg("control_type", [number] if number >= 0 else [])
+    return net
+
+
+class Pass(object):
+    """One masked inpaint with the workflow's model, done as the A1111 family's "only
+    masked" does: a square around the area, enlarged to `resolution`, pasted back through
+    the area's soft edge."""
+
+    def __init__(self, model, clip, vae, sampler, scheduler, steps, cfg, resolution, padding, control_net=None,
+                 union=False):
+        self.model, self.clip, self.vae = model, clip, vae
+        self.sampler, self.scheduler, self.steps, self.cfg = sampler, scheduler, steps, cfg
+        self.resolution, self.padding = resolution, padding
+        self.control_net, self.union = control_net, union
+        self._texts = {}
+
+    def conditioning(self, text):
+        if text not in self._texts:
+            self._texts[text] = _encode(self.clip, text)
+        return self._texts[text]
+
+    def __call__(self, image, area, prompt, negative, strength, seed, guide=None):
+        import nodes
+
+        pad = P.context_padding(area, self.padding)
+        piece, mask, box = P.crop(image, area, self.resolution, pad, 6.0)
+        x0, y0, size = box
+        pixels = torch.from_numpy(piece.astype(np.float32) / 255.0)[None]
+        noise_mask = torch.from_numpy(mask.astype(np.float32) / 255.0).reshape(1, 1, *mask.shape)
+        latent = {"samples": self.vae.encode(pixels[:, :, :, :3]), "noise_mask": noise_mask}
+        positive, negative_c = self.conditioning(prompt), self.conditioning(negative)
+        if guide is not None and self.control_net is not None:
+            hint = cv2.resize(guide.image[y0:y0 + size, x0:x0 + size], (self.resolution, self.resolution),
+                              interpolation=cv2.INTER_LINEAR)
+            hint = torch.from_numpy(hint.astype(np.float32) / 255.0)[None]
+            net = _union(self.control_net, guide.kind) if self.union else self.control_net
+            positive, negative_c = nodes.ControlNetApplyAdvanced().apply_controlnet(
+                positive, negative_c, net, hint, guide.weight, 0.0, guide.end, vae=self.vae)
+        sampled = nodes.common_ksampler(self.model, int(seed), self.steps, self.cfg, self.sampler, self.scheduler,
+                                        positive, negative_c, latent, denoise=float(strength))[0]
+        painted = self.vae.decode(sampled["samples"])
+        if painted.dim() == 5:  # some VAEs give a batch of frames
+            painted = painted.reshape(-1, *painted.shape[-3:])
+        out = (painted[0, :, :, :3].detach().float().cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
+        return P.paste(image, out, area, box, 6.0)
+
+
+class AnatomyFix(object):
+    @classmethod
+    def INPUT_TYPES(cls):
+        samplers, schedulers = _sampler_choices()
+        return {"required": {
+            "image": ("IMAGE",),
+            "model": ("MODEL",),
+            "clip": ("CLIP",),
+            "vae": ("VAE",),
+            "prompt": ("STRING", {"multiline": True, "default": "", "tooltip": "The prompt the picture was made with."}),
+            "negative": ("STRING", {"multiline": True, "default": "worst quality, low quality, bad anatomy, bad hands"}),
+            "background": ("STRING", {"multiline": False, "default": "", "tooltip": (
+                "What lies behind the erased place, and nothing else: sky, a wall, a sleeve.")}),
+            "variants": ("INT", {"default": 4, "min": 1, "max": 12}),
+            "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFF}),
+            "steps": ("INT", {"default": 28, "min": 1, "max": 100}),
+            "cfg": ("FLOAT", {"default": 5.0, "min": 1.0, "max": 20.0, "step": 0.5}),
+            "sampler_name": (samplers, {"default": "euler_ancestral" if "euler_ancestral" in samplers else samplers[0]}),
+            "scheduler": (schedulers,),
+            "resolution": ("INT", {"default": 1024, "min": 512, "max": 2048, "step": 64, "tooltip": (
+                "The size the worked area is enlarged to: 1024 for SDXL, 512 to 768 for SD 1.5.")}),
+            "padding": ("INT", {"default": 48, "min": 0, "max": 512, "step": 8}),
+        }, "optional": {
+            # New inputs go here, at the end: a saved workflow keeps its widget values by
+            # position, and anything put earlier would shift them.
+            "control_net": ("CONTROL_NET", {"tooltip": "For the Guide set in the editor."}),
+            "union_controlnet": ("BOOLEAN", {"default": True, "tooltip": (
+                "The ControlNet is a union model (xinsir promax): it is told the guide's kind.")}),
+            # Written by the editor: the whole job. Hidden on the node.
+            "layout": ("STRING", {"default": "", "multiline": False}),
+        }, "hidden": {"unique_id": "UNIQUE_ID"}}
+
+    RETURN_TYPES = ("IMAGE", "IMAGE", "MASK")
+    RETURN_NAMES = ("variants", "draft", "mask")
+    FUNCTION = "run"
+    CATEGORY = "image/postprocessing"
+
+    def run(self, image, model, clip, vae, prompt, negative, background, variants, seed, steps, cfg, sampler_name,
+            scheduler, resolution, padding, control_net=None, union_controlnet=True, layout="", unique_id=None):
+        job = read_job(layout)
+        frames, drafts, masks = [], [], []
+        for index, frame in enumerate(image):
+            rgb = (frame[..., :3].detach().float().cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
+            if index == 0 and unique_id is not None:
+                web.remember_node_image(unique_id, Image.fromarray(rgb))  # what the editor opens with
+            built = J.build(rgb, job)
+            area = built.levels > 0.02
+            drafts.append(torch.from_numpy(built.draft.astype(np.float32) / 255.0))
+            masks.append(torch.from_numpy(area.astype(np.float32)))
+            if not built.plan():
+                print("[Anatomy Fix] nothing to do: open the editor and mark what to fix")
+                frames.append(frame[..., :3])
+                continue
+            if built.guide is not None and control_net is None:
+                print("[Anatomy Fix] a Guide is set but no ControlNet is connected: the pass runs without it")
+            inpaint = Pass(model, clip, vae, sampler_name, scheduler, steps, cfg, resolution, padding, control_net,
+                           union_controlnet)
+            made = J.run(rgb, built, inpaint, count=variants, seed=seed, prompt=prompt, background=background,
+                         negative=negative)
+            for variant in made:
+                frames.append(torch.from_numpy(variant.image.astype(np.float32) / 255.0))
+            print("[Anatomy Fix] %d variants, best first: %s" % (len(made), ", ".join(
+                "seed %d%s" % (v.seed, "" if v.tips is None and v.asymmetry is None else
+                               " (%s)" % ("%d tips" % v.tips if v.tips is not None else "%.2f" % v.asymmetry))
+                for v in made)))
+        return (torch.stack(frames), torch.stack(drafts), torch.stack(masks))
+
+
+NODE_CLASS_MAPPINGS = {"AnatomyFix": AnatomyFix}
+NODE_DISPLAY_NAME_MAPPINGS = {"AnatomyFix": "Anatomy Fix"}

@@ -13,14 +13,14 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 - [x] **6. Guide** (ControlNet).
 - [x] **7. Limbs:** Bones with a joint, Erase (large).
 - [x] **8. 3D** (the most expensive, last).
-- [ ] **9. ComfyUI node, documentation, release.**
+- [ ] **9. ComfyUI node, documentation, release.** Node and documentation done; release waits.
 
 ## Pipeline
 
-- [ ] Mask: the user outlines the area
-- [ ] Draft: drawn by the chosen tool
-- [ ] Model pass: img2img inpaint over the mask with the loaded checkpoint
-- [ ] Variants: several results per run, pick the best
+- [x] Mask: the user outlines the area
+- [x] Draft: drawn by the chosen tool
+- [x] Model pass: img2img inpaint over the mask with the loaded checkpoint
+- [x] Variants: several results per run, pick the best
 
 ## Tools and presets
 
@@ -97,5 +97,5 @@ N results per run, sorted without neural networks. A hint, not a judge. No depen
 
 ## Hosts
 
-- [ ] AUTOMATIC1111 / Forge / reForge extension
-- [ ] ComfyUI node (9)
+- [x] AUTOMATIC1111 / Forge / reForge extension (checked on reForge)
+- [x] ComfyUI node (9)

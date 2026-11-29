@@ -2,7 +2,7 @@
 
 ADetailer finds an area by itself and regenerates it. Anatomy Fix does the opposite: you mark the spot and say what should be there, and the model only blends it in.
 
-> **Status: in development, not released.** Bones (fingers, toes, limbs with a joint), Erase (small and large), Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Guide (ControlNet: depth, skeleton, outline), the 3D hand and foot, Variants by tip count, eye symmetry and likeness of copies, and the editor work in reForge; tested on anime pictures only. The ComfyUI node is not done yet. See [ROADMAP.md](ROADMAP.md).
+> **Status: in development, not released.** Bones (fingers, toes, limbs with a joint), Erase (small and large), Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Guide (ControlNet: depth, skeleton, outline), the 3D hand and foot, Variants by tip count, eye symmetry and likeness of copies, and the editor work in reForge and in ComfyUI; tested on anime pictures only. See [ROADMAP.md](ROADMAP.md).
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
@@ -60,11 +60,24 @@ Planned interface behavior:
 - **The 3D model has one set of proportions.** Its fingers are shorter and spread less than many drawn hands; it is placed by a line and posed, not fitted to the old hand. Paint only the bad hand with the mask and name what lies behind it: the masked place the model does not cover goes to a background pass. Near a person that pass can still draw a second head or a shape behind the hand, even with people in its negative prompt: keep that place small and pick among the variants. A pose with bent fingers held only partly at strength 0.75: the open hand came through best.
 - **No guarantee.** This raises the odds of a good result. It is not a deterministic edit.
 
+## Install
+
+**AUTOMATIC1111 / Forge / reForge.** Extensions > Install from URL, or clone into `extensions/`:
+
+```
+git clone https://github.com/KazeKaze93/sd-anatomy-fix extensions/sd-anatomy-fix
+```
+
+Restart the WebUI. A hand icon appears in the row of tools under Generate, and a ✋ button under the gallery: both open the editor on the image the gallery shows. **To gallery** puts the chosen variant back, **Save** saves it the way the WebUI saves its own images. The Guide uses the ControlNet built into Forge and reForge and its models in `models/ControlNet`; a union model (xinsir promax) covers depth, skeleton and outline.
+
+**ComfyUI.** Clone into `custom_nodes/` and restart. Add **Anatomy Fix** (image/postprocessing) after VAE Decode and connect the image, the checkpoint's model, CLIP and VAE, the prompt the picture was made with, and, for a Guide, a ControlNet. Queue the workflow once, so the node has the image; then **Open editor** on the node, mark what to fix and close it. The editor keeps everything in the node: queue the workflow again and the node runs the passes. It returns the variants best first, the draft, and the mask of the worked area.
+
 ## Hosts and stack
 
-- AUTOMATIC1111 / Forge / reForge (extension) and ComfyUI (node), one repository.
+- AUTOMATIC1111 / Forge / reForge (extension) and ComfyUI (node), one repository. Developed and checked on reForge and ComfyUI; AUTOMATIC1111 and Forge are expected to work but are not tested yet.
 - Core in Python with no dependency on the host: RGB uint8 in, RGB uint8 out. Only numpy, opencv and Pillow, which both hosts already ship.
 - Interface in React + TypeScript + Tailwind + shadcn/ui, served by the extension as a page in an iframe over the host page. No Gradio tab.
+- How it is built: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Working on it: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## License
 

@@ -1,7 +1,7 @@
 """The editor's server side: the images being worked on, and the routes the page calls.
 
-The same routes are added to an A1111-family host (FastAPI, see register) and, later, to
-ComfyUI (aiohttp). Everything a route does is a plain function that returns (status,
+The same routes are added to an A1111-family host (FastAPI, see register) and to ComfyUI
+(aiohttp, see register_aiohttp). Everything a route does is a plain function that returns (status,
 body), so the hosts share it and tests can call it directly.
 
 The page holds the whole job (mask strokes, bones, creases, donors, settings) and sends
@@ -59,6 +59,15 @@ LIMITS = {
 
 _lock = threading.Lock()
 _sessions = collections.OrderedDict()  # type: collections.OrderedDict
+NODE_IMAGES = {}  # type: Dict[str, Image.Image]  # ComfyUI: the image each node last worked on
+
+
+def remember_node_image(node, image):
+    """ComfyUI: keep the image a node received, for the editor opened on that node."""
+    with _lock:
+        NODE_IMAGES[str(node)] = image
+        while len(NODE_IMAGES) > 32:
+            NODE_IMAGES.pop(next(iter(NODE_IMAGES)))
 
 
 # ---------------------------------------------------------------- values from the page
@@ -449,6 +458,16 @@ def answer_upload(data, name):
     return 200, session_payload(new_session(image, name))
 
 
+def answer_node(body):
+    """ComfyUI: open the image the node last received."""
+    node = str((body or {}).get("node", ""))
+    with _lock:
+        image = NODE_IMAGES.get(node)
+    if image is None:
+        return 404, {"error": "Run the workflow once: the editor works on the image this node last received."}
+    return 200, session_payload(new_session(image, "node-%s" % node))
+
+
 def _session_of(body):
     session = get_session((body or {}).get("session"))
     if session is None:
@@ -664,6 +683,7 @@ def ui_html(base=None):
 POSTS = {
     "/draft": answer_draft, "/run/state": answer_run_state, "/run/stop": answer_run_stop, "/pick": answer_pick,
     "/apply": answer_apply, "/undo": answer_undo, "/settings": answer_settings, "/fan": answer_fan,
+    "/session/node": answer_node,
 }
 
 
@@ -722,6 +742,86 @@ def register(app, host):
             body = await body_of(request)
             return reply(await run_in_threadpool(function, body))
         app.add_api_route(PREFIX + path, route, methods=["POST"])
+
+    for path, function in POSTS.items():
+        add_post(path, function)
+
+
+def register_aiohttp(routes, host=None):
+    """Add the same routes to ComfyUI's PromptServer.instance.routes.
+
+    The page's files are served from ui/dist by a route of their own, so they are not in the
+    folder ComfyUI loads node scripts from (it would run the page's script on its own page).
+    """
+    import asyncio
+    import mimetypes
+
+    from aiohttp import web as aio
+
+    host = host or Host()
+    static = PREFIX + "/static"
+    dist = os.path.realpath(os.path.join(BASE_DIR, "ui", "dist"))
+
+    def reply(answer):
+        return aio.json_response(answer[1], status=answer[0], headers={"Cache-Control": "no-store"})
+
+    async def threaded(function, *args):
+        return await asyncio.get_running_loop().run_in_executor(None, function, *args)
+
+    async def body_of(request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        return body if isinstance(body, dict) else {}
+
+    @routes.get(PREFIX + "/ui")
+    async def page(request):
+        try:
+            return aio.Response(text=ui_html(static), content_type="text/html", headers={"Cache-Control": "no-store"})
+        except (IOError, OSError):
+            return aio.Response(text=MISSING_PAGE, content_type="text/html", status=500)
+
+    @routes.get(static + "/{path:.*}")
+    async def files(request):
+        path = os.path.realpath(os.path.join(dist, request.match_info["path"]))
+        if not path.startswith(dist + os.sep) or not os.path.isfile(path):
+            return reply((404, {"error": "no such file"}))
+        kind = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if path.endswith(".js"):
+            kind = "text/javascript"  # Windows sometimes has this as text/plain, and a module then will not load
+        with open(path, "rb") as handle:
+            return aio.Response(body=handle.read(), content_type=kind, headers={"Cache-Control": "no-cache"})
+
+    @routes.get(PREFIX + "/options")
+    async def options(request):
+        return reply(await threaded(answer_options, host))
+
+    @routes.post(PREFIX + "/session")
+    async def upload(request):
+        data = await request.read()
+        return reply(await threaded(answer_upload, data, request.query.get("name", "")))
+
+    @routes.get(PREFIX + "/image/{session_id}/{which}")
+    async def image_bytes(request):
+        session = get_session(request.match_info["session_id"])
+        data = await threaded(session_png, session, request.match_info["which"]) if session is not None else None
+        if data is None:
+            return reply((404, {"error": "unknown image"}))
+        return aio.Response(body=data, content_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @routes.post(PREFIX + "/run")
+    async def start(request):
+        return reply(await threaded(answer_run, await body_of(request), host))
+
+    @routes.post(PREFIX + "/save")
+    async def save(request):
+        return reply(await threaded(answer_save, await body_of(request), host))
+
+    def add_post(path, function):
+        async def route(request):
+            return reply(await threaded(function, await body_of(request)))
+        routes.post(PREFIX + path)(route)
 
     for path, function in POSTS.items():
         add_post(path, function)

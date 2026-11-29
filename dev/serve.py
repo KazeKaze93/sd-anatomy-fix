@@ -88,6 +88,10 @@ def main():
         return FileResponse(full, media_type=kind, headers={"Cache-Control": "no-cache"})
 
     if args.image:
+        # Also as the image of a ComfyUI node "1", for trying the editor's node mode.
+        from PIL import Image
+        web.remember_node_image("1", Image.open(args.image))
+
         @app.get("/dev/image")
         def sample():
             return FileResponse(args.image, headers={"Cache-Control": "no-cache"})

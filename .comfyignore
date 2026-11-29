@@ -1,0 +1,11 @@
+# What the ComfyUI registry archive leaves out (.gitignore syntax). The node needs the Python
+# package, comfy_web/ and the built editor in ui/dist; the rest is for the A1111 family or for
+# people working on the code.
+docs/
+dev/
+tests/
+scripts/
+javascript/
+style.css
+ui/*
+!ui/dist/
