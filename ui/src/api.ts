@@ -34,6 +34,9 @@ export const api = {
       unwrap<SessionInfo>(response),
     ),
 
+  /** ComfyUI: the image the node last received. */
+  node: (node: string) => post<SessionInfo>('/session/node', { node }),
+
   draft: (session: string, job: Job) => post<DraftInfo>('/draft', { session, job }),
 
   fan: (line: Line, kind: string, thumb: string, spread: number, width: number) =>

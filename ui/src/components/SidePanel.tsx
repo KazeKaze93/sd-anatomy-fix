@@ -258,6 +258,27 @@ function RunSection() {
   const running = !!run?.run && !run.done
   const hasBackground = draft?.plan.some((p) => p.role === 'background')
   const canRun = !!options?.canInpaint && !isEmpty(marks) && !busy
+  const node = useStore((s) => s.node)
+
+  if (node) {
+    // ComfyUI: the prompts, the seed and the sampler are the node's own widgets.
+    return (
+      <Section title="Model pass">
+        {draft && (
+          <div className="rounded-md border px-2.5 py-2 text-xs text-muted-foreground">
+            {draft.plan.map((p, i) => (
+              <div key={i}>
+                {i + 1}. {p.role === 'background' ? 'Background' : 'Fix'} at {pct(p.strength)}
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">
+          The node runs these passes with the workflow's model, its prompt, background and sampler settings. Close the editor and queue the workflow: what you set here is kept in the node.
+        </p>
+      </Section>
+    )
+  }
 
   return (
     <Section title="Model pass">
@@ -303,7 +324,10 @@ function RunSection() {
           {draft.judge === 'likeness' && <div>Variants are sorted by how alike the copies stay to their fragment.</div>}
         </div>
       )}
-      {!options?.canInpaint && <p className="text-xs text-warning">The model pass is not available in this host.</p>}
+      {!options?.canInpaint && options?.host === 'comfyui' && (
+        <p className="text-xs text-muted-foreground">In ComfyUI the node runs the passes with the workflow's model: close the editor and queue the workflow. What you set here is kept in the node.</p>
+      )}
+      {!options?.canInpaint && options?.host !== 'comfyui' && <p className="text-xs text-warning">The model pass is not available in this host.</p>}
       <div className="flex gap-2">
         {running ? (
           <Button className="flex-1" variant="secondary" onClick={() => void stopRun()}>

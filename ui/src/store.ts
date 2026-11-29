@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
 import { api } from './api'
-import { tellHost, type HostMessage } from './bridge'
+import { tellHost, type HostMessage, type NodeState } from './bridge'
 import type {
   BoneItem,
   CreaseItem,
@@ -78,6 +78,8 @@ interface State {
   session: SessionInfo | null
   tab: string
   embedded: boolean
+  /** ComfyUI: the node the editor is open for; its widget keeps the job. */
+  node: string | null
   status: string
   error: string
   busy: boolean
@@ -111,6 +113,7 @@ export const useStore = create<State>(() => ({
   session: null,
   tab: 'txt2img',
   embedded: false,
+  node: null,
   status: '',
   error: '',
   busy: false,
@@ -394,10 +397,61 @@ export async function start(embedded: boolean) {
 
 let opened = 0
 
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+
+/** ComfyUI: what the node kept, back into the editor. Anything malformed is left out. */
+function restore(state: NodeState) {
+  const marks = isObject(state.marks) ? state.marks : {}
+  const list = (key: keyof Marks) => (Array.isArray(marks[key]) ? (marks[key] as never[]) : [])
+  set({
+    marks: { mask: list('mask'), bones: list('bones'), creases: list('creases'), donors: list('donors'), eyes: list('eyes'), mouths: list('mouths'), models: list('models') },
+    past: [],
+    future: [],
+  })
+  if (isObject(state.look)) set({ look: { ...get().look, ...(state.look as Partial<Look>) } })
+  if (isObject(state.levels)) set({ levels: { ...get().levels, ...(state.levels as Partial<Levels>) } })
+  if (Array.isArray(state.gaze) && state.gaze.length === 2) set({ gaze: state.gaze as [number, number] })
+  if (isObject(state.guide)) set({ guide: { ...get().guide, ...(state.guide as Partial<GuideSettings>) } })
+  schedulePreview()
+}
+
+let stateTimer = 0
+
+/** ComfyUI: write the editor's state into the node, a moment after the last change. */
+function scheduleState() {
+  if (!get().node) return
+  window.clearTimeout(stateTimer)
+  stateTimer = window.setTimeout(() => {
+    const { marks, look, levels, gaze, guide } = get()
+    tellHost({ type: 'AF_STATE', state: { marks, look, levels, gaze, guide, job: currentJob() } })
+  }, 300)
+}
+
+useStore.subscribe((now, before) => {
+  if (
+    now.node &&
+    (now.marks !== before.marks || now.look !== before.look || now.levels !== before.levels || now.gaze !== before.gaze || now.guide !== before.guide)
+  ) {
+    scheduleState()
+  }
+})
+
 export async function hostOpened(message: HostMessage) {
   const mine = ++opened
   set({ tab: message.tab || 'txt2img' })
   document.documentElement.classList.toggle('dark', message.theme !== 'light')
+  if (message.node) {
+    set({ busy: true, status: 'Opening the image…', error: '', node: message.node.id })
+    try {
+      const session = await api.node(message.node.id)
+      if (mine !== opened) return
+      opened_(session)
+      restore(message.node.state || {})
+    } catch (error) {
+      fail(error)
+    }
+    return
+  }
   if (!message.image) {
     set({ status: 'Generate an image first, or open one from the gallery.' })
     return

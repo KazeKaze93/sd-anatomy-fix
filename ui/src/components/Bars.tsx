@@ -62,6 +62,7 @@ export function TopBar() {
   const future = useStore((s) => s.future)
   const embedded = useStore((s) => s.embedded)
   const seed = useStore((s) => s.seed)
+  const node = useStore((s) => s.node)
 
   const views: { value: Showing; label: React.ReactNode; hint: string }[] = [
     { value: 'image', label: <><Eye /> Image</>, hint: 'The picture as it is' },
@@ -100,7 +101,7 @@ export function TopBar() {
       <Tooltip content="Save the chosen variant (or the image) the way the host saves its own">
         <Button size="sm" variant="secondary" disabled={!session} onClick={() => void save()}><Save /> Save</Button>
       </Tooltip>
-      {embedded && (
+      {embedded && !node && (
         <Tooltip content="Put the chosen variant into the gallery and close">
           <Button size="sm" disabled={!session} onClick={() => void toGallery()}><ImageDown /> To gallery</Button>
         </Tooltip>
