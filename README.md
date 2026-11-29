@@ -2,7 +2,7 @@
 
 ADetailer finds an area by itself and regenerates it. Anatomy Fix does the opposite: you mark the spot and say what should be there, and the model only blends it in.
 
-> **Status: in development, not released.** Bones, Erase, Split, Donor (copy and mirror), the fan preset, the eye Template with gaze, Variants by tip count and by eye symmetry, and the editor work in reForge; tested on anime pictures only. Paired details, Guide, limbs, 3D and the ComfyUI node are not done yet. See [ROADMAP.md](ROADMAP.md).
+> **Status: in development, not released.** Bones, Erase, Split, Donor (copy, mirror, several copies of one fragment), the fan preset, the eye and teeth Templates, the gaze, Variants by tip count, eye symmetry and likeness of copies, and the editor work in reForge; tested on anime pictures only. Guide, limbs, 3D and the ComfyUI node are not done yet. See [ROADMAP.md](ROADMAP.md).
 
 An extension for AUTOMATIC1111 / Forge / reForge and a node for ComfyUI that fixes the anatomy and detail mistakes of image models by hand.
 
@@ -37,7 +37,7 @@ The interface is built from general tools with presets, not from modes "for fing
 | **Erase** | small area; large area | Removes what should not be there. Small: fills with the surrounding surface. Large (an extra limb): a fill is not enough, so the erased place gets a model pass at high denoise. | Nothing |
 | **Split** | dividing line | For fused parts: draws a crease shadow along the line. | Nothing |
 | **Donor** | copy; mirror | Takes a good fragment from the same image (a finger, an eye, a button, an earring) and puts it in place of the bad one, matching size and tilt. Mirror is for front-facing eyes and paired details. | Nothing |
-| **Template** | eye | Drawn from points: two corners and the iris circle. Iris, pupil and highlight take their color from the healthy eye. A separate "gaze direction" handle shifts the irises of both eyes together. | Nothing |
+| **Template** | eye; teeth | Drawn from points: two corners and the iris circle. Iris, pupil and highlight take their color from the healthy eye. A separate "gaze direction" handle shifts the irises of both eyes together. | Nothing Teeth: an open mouth from its corners and the inner edges of the lips; the upper row (and the lower, when asked) as one white band or as single teeth. |
 | **Guide** | depth; skeleton; outline | The same Bones and Template drafts, rendered as a guide image for ControlNet. | ControlNet |
 | **3D** | hand; foot; later a mannequin | A 3D model with ready poses and bendable joints is placed over the image; depth and outline are taken from it. | ControlNet, 3D in the editor |
 | **Variants** | tip count; symmetry | N results per run, sorted without neural networks. Tip count: skin inside the mask is found by color, the blob is skeletonized, and the number of end points is compared with the number of strokes. Symmetry: one eye is mirrored and compared with the other. This is a hint, not a judge. | Nothing |
@@ -54,6 +54,8 @@ Planned interface behavior:
 - **The eye Template is a plain drawn eye.** At the default strength (0.5) the model pass turns it into an eye in the picture's style and keeps its shape, the place of the iris and the gaze; at lower strengths more of the plain drawing stays. The lids and the iris size must be set to match the healthy eye. Name the eye color in the prompt, or the pass may change it. Where a healthy eye exists and the face is seen from the front, Donor with Mirror gives a closer match.
 - **Limbs are the riskiest part.** The area is large, and a rough draft carries clothing folds and perspective poorly. Guide matters most here.
 - **Small areas (tens of pixels) fix poorly** with any approach.
+- **Small details need room around them.** A button or an earring is shown to the model in a square of at least 320 pixels of the picture, so that it sees the coat or the ear around it; in a tighter square it paints what the prompt names (a face, skin) into the patch. Outline a donor fragment tightly: what lies around it inside the outline comes along.
+- **Ranking paired details is a weak hint.** The copy and its fragment sit on different backgrounds (hair by one ear, skin by the other), and the likeness is judged in gray: a copy in a slightly different color can come out on top.
 - **No guarantee.** This raises the odds of a good result. It is not a deterministic edit.
 
 ## Hosts and stack

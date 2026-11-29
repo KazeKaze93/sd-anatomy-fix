@@ -8,6 +8,7 @@ import type {
   DonorItem,
   DraftInfo,
   EyeItem,
+  MouthItem,
   Job,
   Levels,
   Line,
@@ -31,12 +32,13 @@ export interface Marks {
   creases: CreaseItem[]
   donors: DonorItem[]
   eyes: EyeItem[]
+  mouths: MouthItem[]
 }
 
-const EMPTY: Marks = { mask: [], bones: [], creases: [], donors: [], eyes: [] }
+const EMPTY: Marks = { mask: [], bones: [], creases: [], donors: [], eyes: [], mouths: [] }
 
 const LOOK: Look = { outline: 0, shading: 0.6, surface: 0.5, depth: 0.5, lash: 0.3 }
-const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.55, eye: 0.5 }
+const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.45, eye: 0.5, teeth: 0.45 }
 const MODEL: Model = { steps: 28, cfg: 5, sampler: 'Euler a', resolution: 1024, padding: 48, blur: 6, count: 4, seed: -1 }
 const TOOLS: ToolSettings = {
   brush: 40,
@@ -128,6 +130,7 @@ export function jobOf(marks: Marks, look: Look, levels: Levels, gaze: [number, n
       .map((d) => ({ source: d.source, from: d.from as Line, to: d.to as Line, mirror: d.mirror })),
     eyes: marks.eyes.map(({ id: _id, ...eye }) => eye),
     gaze,
+    mouths: marks.mouths.map(({ id: _id, ...mouth }) => mouth),
     look,
     levels,
   }
@@ -139,7 +142,7 @@ export function currentJob(): Job {
 }
 
 export function isEmpty(marks: Marks) {
-  return !marks.mask.length && !marks.bones.length && !marks.creases.length && !marks.donors.length && !marks.eyes.length
+  return !marks.mask.length && !marks.bones.length && !marks.creases.length && !marks.donors.length && !marks.eyes.length && !marks.mouths.length
 }
 
 /** Change the marks, keeping the old ones for Undo. */
@@ -194,6 +197,7 @@ export function removeSelected() {
     creases: m.creases.filter((c) => c.id !== id),
     donors: m.donors.filter((d) => d.id !== id),
     eyes: m.eyes.filter((e) => e.id !== id),
+    mouths: m.mouths.filter((e) => e.id !== id),
   }))
   set({ selected: null })
 }
@@ -226,6 +230,19 @@ export function setGaze(gaze: [number, number]) {
 /** Change one eye: whether it is redrawn, how far its lids cover the iris, its size. */
 export function setEye(id: string, change: Partial<EyeItem>) {
   edit((m) => ({ ...m, eyes: m.eyes.map((e) => (e.id === id ? { ...e, ...change } : e)) }))
+}
+
+export function setMouth(id: string, change: Partial<MouthItem>) {
+  edit((m) => ({ ...m, mouths: m.mouths.map((e) => (e.id === id ? { ...e, ...change } : e)) }))
+}
+
+/** Another copy of a donor's fragment: the same outline and line, a new place to drag. */
+export function copyAgain(id: string) {
+  const donor = get().marks.donors.find((d) => d.id === id)
+  if (!donor || !donor.from) return
+  const copy = { ...donor, id: newId(), to: null }
+  edit((m) => ({ ...m, donors: [...m.donors, copy] }))
+  set({ selected: copy.id, tool: 'donor' })
 }
 
 export function setModel(change: Partial<Model>) {

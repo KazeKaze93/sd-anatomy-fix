@@ -12,7 +12,7 @@ import {
   type Marks,
 } from '@/store'
 import { eyeFrom, lids, radiusHandle } from '@/eyes'
-import type { DonorItem, EyeItem, Line, Point } from '@/types'
+import type { DonorItem, EyeItem, Line, MouthItem, Point } from '@/types'
 
 interface View {
   scale: number
@@ -23,7 +23,7 @@ interface View {
 /** What a dragged handle stands for: an item, which of its point lists, which point. */
 interface Grip {
   id: string
-  list: 'points' | 'from' | 'to' | 'source' | 'inner' | 'outer' | 'iris' | 'radius'
+  list: 'points' | 'from' | 'to' | 'source' | 'inner' | 'outer' | 'iris' | 'radius' | 'left' | 'right' | 'upper' | 'lower'
   index: number
 }
 
@@ -79,7 +79,48 @@ export function pendingDonor(marks: Marks): DonorItem | undefined {
 }
 
 /** Where a handle starts from. */
+/** A new mouth from a drag between its corners: the lips a little above and below the middle. */
+function mouthFrom(left: Point, right: Point, id: string): MouthItem {
+  const length = Math.hypot(right[0] - left[0], right[1] - left[1])
+  let down: Point = [-(right[1] - left[1]) / length, (right[0] - left[0]) / length]
+  if (down[1] < 0) down = [-down[0], -down[1]]
+  const mid: Point = [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2]
+  const at = (k: number): Point => [Math.round((mid[0] + down[0] * length * k) * 10) / 10, Math.round((mid[1] + down[1] * length * k) * 10) / 10]
+  return { id, left, right, upper: at(-0.06), lower: at(0.16), top: 0.45, bottom: 0, gaps: 0 }
+}
+
+/** The inner edges of a mouth's lips, as anatomy_fix/teeth.py draws them. */
+function lipCurves(m: MouthItem): [Point[], Point[]] {
+  const dx = m.right[0] - m.left[0]
+  const dy = m.right[1] - m.left[1]
+  const length = Math.max(Math.hypot(dx, dy), 1e-6)
+  const along: Point = [dx / length, dy / length]
+  let down: Point = [-along[1], along[0]]
+  if (down[1] < 0) down = [-down[0], -down[1]]
+  const curve = (through: Point) => {
+    const rel: Point = [through[0] - m.left[0], through[1] - m.left[1]]
+    const tu = rel[0] * along[0] + rel[1] * along[1]
+    const tv = rel[0] * down[0] + rel[1] * down[1]
+    const t0 = Math.min(Math.max(tu / length, 0.05), 0.95)
+    const cu = (tu - t0 * t0 * length) / (2 * (1 - t0) * t0)
+    const cv = tv / (2 * (1 - t0) * t0)
+    const pts: Point[] = []
+    for (let i = 0; i < 24; i++) {
+      const t = i / 23
+      const u = 2 * (1 - t) * t * cu + t * t * length
+      const v = 2 * (1 - t) * t * cv
+      pts.push([m.left[0] + along[0] * u + down[0] * v, m.left[1] + along[1] * u + down[1] * v])
+    }
+    return pts
+  }
+  return [curve(m.upper), curve(m.lower)]
+}
+
 function gripPoint(marks: Marks, grip: Grip): Point | null {
+  const mouth = marks.mouths.find((e) => e.id === grip.id)
+  if (mouth) {
+    return grip.list === 'left' || grip.list === 'right' || grip.list === 'upper' || grip.list === 'lower' ? mouth[grip.list] : null
+  }
   const eye = marks.eyes.find((e) => e.id === grip.id)
   if (eye) {
     if (grip.list === 'radius') return radiusHandle(eye)
@@ -113,6 +154,11 @@ function movePoint(marks: Marks, grip: Grip, to: Point): Marks {
   return {
     ...marks,
     eyes: marks.eyes.map((e) => (e.id === grip.id ? moveEye(e, grip, to) : e)),
+    mouths: marks.mouths.map((e) =>
+      e.id === grip.id && (grip.list === 'left' || grip.list === 'right' || grip.list === 'upper' || grip.list === 'lower')
+        ? { ...e, [grip.list]: to }
+        : e,
+    ),
     bones: marks.bones.map((b) => (b.id === grip.id ? { ...b, points: put(b.points) } : b)),
     creases: marks.creases.map((c) => (c.id === grip.id ? { ...c, points: put(c.points) } : c)),
     donors: marks.donors.map((d) => {
@@ -130,6 +176,7 @@ function hint(tool: string, marks: Marks, canRun: boolean): string {
   if (tool === 'bones') return 'Drag from the base of each finger to its tip: one stroke per finger.'
   if (tool === 'fan') return 'Drag from the wrist to the tip of the middle finger (heel to second toe for a foot).'
   if (tool === 'split') return 'Drag along where two fused fingers should part, from the web towards the tips.'
+  if (tool === 'teeth') return 'Drag from one corner of the open mouth to the other, then set the lips with Move.'
   if (tool === 'eye') {
     return marks.eyes.length
       ? 'Drag from the inner corner (by the nose) to the outer one. Move adjusts the iris; the panel says which eye is the healthy one.'
@@ -303,6 +350,10 @@ export function Canvas() {
       useStore.setState({ selected: bone.id })
     } else if (tool === 'fan') {
       void addFan(ends)
+    } else if (tool === 'teeth') {
+      const mouth = mouthFrom(ends[0], ends[1], newId())
+      edit((m) => ({ ...m, mouths: [...m.mouths, mouth] }))
+      useStore.setState({ selected: mouth.id })
     } else if (tool === 'eye') {
       // The first eye placed is the one to redraw; the next is taken for the healthy one.
       const redraw = !useStore.getState().marks.eyes.some((e) => e.redraw)
@@ -442,6 +493,21 @@ export function Canvas() {
               )
             })}
 
+            {marks.mouths.map((m) => {
+              const [upper, lower] = lipCurves(m)
+              const path = [...upper, ...lower.slice().reverse()].map((p) => p.join(',')).join(' ')
+              return (
+                <polygon
+                  key={m.id}
+                  points={path}
+                  fill="hsl(var(--chosen) / 0.12)"
+                  stroke="hsl(var(--chosen))"
+                  strokeWidth={thin * (m.id === selected ? 2 : 1.2)}
+                  onPointerDown={(ev) => select(m.id, ev)}
+                />
+              )
+            })}
+
             {live && gesture.current?.kind === 'line' && (
               <polyline
                 points={live.map((p) => p.join(',')).join(' ')}
@@ -457,6 +523,11 @@ export function Canvas() {
               <>
                 {marks.bones.map((b) => b.points.map((p, i) => <Handle key={`${b.id}${i}`} at={p} r={handle} onDown={(e) => grab({ id: b.id, list: 'points', index: i }, e)} />))}
                 {marks.creases.map((c) => c.points.map((p, i) => <Handle key={`${c.id}${i}`} at={p} r={handle} onDown={(e) => grab({ id: c.id, list: 'points', index: i }, e)} />))}
+                {marks.mouths.map((m) =>
+                  (['left', 'right', 'upper', 'lower'] as const).map((list) => (
+                    <Handle key={`${m.id}${list}`} at={m[list]} r={handle} onDown={(ev) => grab({ id: m.id, list, index: 0 }, ev)} />
+                  )),
+                )}
                 {marks.eyes.map((e) =>
                   (['inner', 'outer', 'iris', 'radius'] as const).map((list) => (
                     <Handle

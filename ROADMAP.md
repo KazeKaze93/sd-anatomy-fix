@@ -9,7 +9,7 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 - [x] **2. Core for fingers and toes:** mask, Bones, Erase (small), Split, Donor (copy), model pass, Variants with tip count.
 - [x] **3. Editor.**
 - [x] **4. Eyes:** Donor (mirror), Template (eye), gaze direction, Variants by symmetry.
-- [ ] **5. Paired details, teeth, ears, feet:** on the same Donor and Template.
+- [x] **5. Paired details, teeth, ears, feet:** on the same Donor and Template. Feet use the toe preset and the foot fan of Bones; ears and paired details use Donor with Mirror or Copy again; teeth have a Template of their own.
 - [ ] **6. Guide** (ControlNet).
 - [ ] **7. Limbs:** Bones with a joint, Erase (large).
 - [ ] **8. 3D** (the most expensive, last).
@@ -53,6 +53,7 @@ Separates fused parts. No dependencies.
 A good fragment from the same image replaces the bad one, matched in size and tilt. No dependencies.
 
 - [x] Copy (2)
+- [x] Copy again: one fragment to several places, for a row of buttons (5)
 - [x] Mirror: front-facing eyes and paired details (4, 5); checked on eyes, paired details are stage 5
 
 ### Template
@@ -61,6 +62,7 @@ Drawn from points. No dependencies.
 
 - [x] Eye: two corners and the iris circle; iris, pupil and highlight colored from the healthy eye (4)
 - [x] Gaze direction handle: shifts the irises of both eyes together (4)
+- [x] Teeth: an open mouth from its corners and lips; a white band or single teeth (5)
 
 ### Guide
 
@@ -84,6 +86,7 @@ N results per run, sorted without neural networks. A hint, not a judge. No depen
 
 - [x] Tip count: skin in the mask by color, skeleton of the blob, end points compared with the number of strokes (2)
 - [x] Symmetry: one eye mirrored and compared with the other (4)
+- [x] Likeness: a copy compared with its fragment (5)
 
 ## Interface
 

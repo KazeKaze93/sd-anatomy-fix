@@ -85,7 +85,35 @@ def place(rgb, source_mask, source_line, target_line, mirror=False, feather=None
     return np.clip(out, 0, 255).astype(np.uint8), alpha
 
 
-def strength_map(alpha, level=0.35, edge=0.55, ring=None):
+def unlikeness(rgb, source_mask, source_line, target_line, mirror=False):
+    # type: (np.ndarray, np.ndarray, Sequence[Sequence[float]], Sequence[Sequence[float]], bool) -> float
+    """How unlike the copy is to the fragment it was copied from, in the same picture: 0
+    for a perfect copy, about 1 for none at all. The fragment is carried onto the copy's
+    place as the Donor carries it and the two are compared inside its outline, brightness
+    and contrast evened out (a copy in shadow is no fault). For paired details: after the
+    model pass, the better variant keeps its copy closer to the original."""
+    h, w = rgb.shape[:2]
+    m = transform(source_line, target_line, mirror)
+    gray = (rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32))
+    carried = cv2.warpAffine(gray, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    shape = cv2.warpAffine(source_mask.astype(np.float32), m, (w, h), flags=cv2.INTER_LINEAR) > 0.5
+    # Only the inside of the outline: its rim carries what lay around the fragment.
+    shape = cv2.erode(shape.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2) > 0
+    if shape.sum() < 16:
+        return 1.0
+
+    def norm(x):
+        x = cv2.GaussianBlur(x, (0, 0), 1.0)[shape]
+        x = x - x.mean()
+        return x / max(float(x.std()), 1e-3)
+
+    # Gray only. A color term was tried and left out: the outline holds the background
+    # around the detail too (hair by one ear, skin by the other), and its mean color is
+    # the background's, not the earring's.
+    return float(np.mean(np.abs(norm(carried) - norm(gray))) / 1.13)
+
+
+def strength_map(alpha, level=0.35, edge=0.45, ring=None):
     # type: (np.ndarray, float, float, Optional[float]) -> np.ndarray
     """The denoise for a pass over the copy: low over the copy itself, so it is kept, and
     higher along its edge, where it has to be blended into what lies around it."""

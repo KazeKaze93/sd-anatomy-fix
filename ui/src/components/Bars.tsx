@@ -1,4 +1,4 @@
-import { Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, ScanEye, Scissors, Spline, Trash2, Undo2, X } from 'lucide-react'
+import { Brush, Copy, Eye, Hand, ImageDown, Layers, Move, Redo2, Save, ScanEye, Scissors, Smile, Spline, Trash2, Undo2, X } from 'lucide-react'
 
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,7 @@ export const TOOLS: { id: ToolId; label: string; key: string; icon: React.ReactN
   { id: 'split', label: 'Split: part two fused fingers', key: 'KeyS', icon: <Scissors /> },
   { id: 'donor', label: 'Donor: copy a good fragment over a bad one', key: 'KeyD', icon: <Copy /> },
   { id: 'eye', label: 'Eye: redraw an eye from its corners and iris', key: 'KeyE', icon: <ScanEye /> },
+  { id: 'teeth', label: 'Teeth: redraw the teeth of an open mouth', key: 'KeyT', icon: <Smile /> },
   { id: 'move', label: 'Move: drag handles, select, pan', key: 'KeyV', icon: <Move /> },
 ]
 
@@ -148,7 +149,7 @@ export function VariantStrip() {
                   'absolute bottom-1 left-1 rounded px-1.5 text-[11px] font-medium tabular-nums',
                   variant.asymmetry === bestShape ? 'bg-chosen text-black' : 'bg-background/85',
                 )}
-                title="How unlike the two eyes are (0: twins). A hint, not a judge."
+                title="How unlike the two eyes, or a copy and its fragment, are (0: alike). A hint, not a judge."
               >
                 {variant.asymmetry.toFixed(2)}
               </span>

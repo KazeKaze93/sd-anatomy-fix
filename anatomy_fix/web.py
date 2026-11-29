@@ -28,6 +28,7 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 from . import job as J
+from . import passes
 from .fan import fan
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +52,8 @@ LIMITS = {
     "count": (1, 12), "seed": (-1, 2 ** 31 - 1),
     "outline": (0.0, 6.0), "shading": (0.0, 1.0), "surface": (0.0, 1.0), "depth": (0.0, 1.0), "lash": (0.0, 0.6),
     "drawn": (0.1, 0.9), "erased": (0.3, 1.0), "split": (0.1, 0.9), "copy": (0.1, 0.9), "edge": (0.1, 0.9),
-    "eye": (0.1, 0.9), "width": (1.0, 600.0), "radius": (1.0, 400.0), "cover": (0.0, 0.9), "lower": (0.0, 0.9),
+    "eye": (0.1, 0.9), "teeth": (0.1, 0.9), "top": (0.0, 1.0), "bottom": (0.0, 1.0), "gaps": (0, 24),
+    "width": (1.0, 600.0), "radius": (1.0, 400.0), "cover": (0.0, 0.9), "lower": (0.0, 0.9),
     "gaze": (-1.5, 1.5),
 }
 
@@ -93,8 +95,8 @@ def clean_job(given):
     """The job as the page sent it, with anything malformed left out and numbers kept in
     their limits."""
     given = given if isinstance(given, dict) else {}
-    job = {"mask": [], "bones": [], "creases": [], "donors": [], "eyes": [], "gaze": [0.0, 0.0], "look": {},
-           "levels": {}}
+    job = {"mask": [], "bones": [], "creases": [], "donors": [], "eyes": [], "gaze": [0.0, 0.0], "mouths": [],
+           "look": {}, "levels": {}}
     for stroke in given.get("mask") or []:
         if isinstance(stroke, dict):
             pts = _points(stroke.get("points"))
@@ -131,6 +133,16 @@ def clean_job(given):
                             "cover": _number(item.get("cover"), 0.45, LIMITS["cover"]),
                             "lower": _number(item.get("lower"), 0.25, LIMITS["lower"]),
                             "redraw": bool(item.get("redraw", True))})
+    for item in given.get("mouths") or []:
+        if not isinstance(item, dict):
+            continue
+        pts = _points([item.get("left"), item.get("right"), item.get("upper"), item.get("lower")], 4)
+        if not pts or pts[0] == pts[1]:
+            continue
+        job["mouths"].append({"left": pts[0], "right": pts[1], "upper": pts[2], "lower": pts[3],
+                              "top": _number(item.get("top"), 0.45, LIMITS["top"]),
+                              "bottom": _number(item.get("bottom"), 0.0, LIMITS["bottom"]),
+                              "gaps": _number(item.get("gaps"), 0, LIMITS["gaps"], whole=True)})
     gaze = given.get("gaze")
     if isinstance(gaze, list) and len(gaze) == 2:
         job["gaze"] = [_number(gaze[0], 0.0, LIMITS["gaze"]), _number(gaze[1], 0.0, LIMITS["gaze"])]
@@ -490,7 +502,9 @@ def answer_run(body, host):
     def inpaint(image, area, prompt, negative, strength, this_seed):
         while host.busy() and not run.stopped:
             time.sleep(0.5)
-        return host.inpaint(image, area, prompt, negative, strength, this_seed, model)
+        # A small area gets a wider padding, so the model sees what is around it.
+        settings = dict(model, padding=passes.context_padding(area, model["padding"]))
+        return host.inpaint(image, area, prompt, negative, strength, this_seed, settings)
 
     def work():
         try:
