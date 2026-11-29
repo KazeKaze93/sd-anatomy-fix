@@ -5,6 +5,9 @@ whole job in the node's hidden `layout` widget. The node builds the draft from i
 the same passes the A1111 family runs: a background pass over what was erased, then the pass
 over the drawn parts, with a ControlNet when a guide is set and a ControlNet is connected.
 It returns the variants best first, the draft, and the mask of the worked area.
+
+Anatomy Fix Draft opens the same editor and returns only the draft, the mask and the strength
+map, for a pass of the user's own (an inpaint model, a detailer, Differential Diffusion).
 """
 import json
 
@@ -56,17 +59,69 @@ def _union(control_net, kind):
     return net
 
 
+def _differential(model):
+    """The model wrapped by ComfyUI's Differential Diffusion, or None where it is missing.
+    Newer ComfyUI has it as a schema node (execute), older as a plain one (apply)."""
+    try:
+        from comfy_extras.nodes_differential_diffusion import DifferentialDiffusion
+    except ImportError:
+        return None
+    if hasattr(DifferentialDiffusion, "execute"):
+        out = DifferentialDiffusion.execute(model)
+        return getattr(out, "result", out)[0]
+    return DifferentialDiffusion().apply(model)[0]
+
+
+def differential_mask(area, levels, strength, blur=6.0):
+    # type: (np.ndarray, np.ndarray, float, float) -> np.ndarray
+    """What Differential Diffusion reads for one pass, 0..1 over the whole picture: the
+    strength map as a share of the pass's denoise, inside the area's soft edge. A pixel at the
+    pass's level or above is repainted at the full denoise, one at half of it for half the
+    steps, so the drawn part fades into the picture instead of ending at a hard line."""
+    share = np.clip(levels / max(float(strength), 1e-6), 0.0, 1.0)
+    return np.minimum(P.soft_edge(area, blur), share).astype(np.float32)
+
+
+def build_frames(image, layout, unique_id=None):
+    """The editor's job built on each frame of the batch: (rgb, Built) pairs. The first
+    frame is kept for the editor opened on this node."""
+    job = read_job(layout)
+    out = []
+    for index, frame in enumerate(image):
+        rgb = (frame[..., :3].detach().float().cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
+        if index == 0 and unique_id is not None:
+            web.remember_node_image(unique_id, Image.fromarray(rgb))  # what the editor opens with
+        out.append((rgb, J.build(rgb, job)))
+    return out
+
+
+def _tensor(array):
+    return torch.from_numpy(np.ascontiguousarray(array).astype(np.float32))
+
+
 class Pass(object):
     """One masked inpaint with the workflow's model, done as the A1111 family's "only
     masked" does: a square around the area, enlarged to `resolution`, pasted back through
-    the area's soft edge."""
+    the area's soft edge.
+
+    With `levels` (the strength map) and `differential`, the model runs through Differential
+    Diffusion and the noise mask is the map, not the area: each pixel is repainted as
+    strongly as the map says."""
 
     def __init__(self, model, clip, vae, sampler, scheduler, steps, cfg, resolution, padding, control_net=None,
-                 union=False):
+                 union=False, levels=None, differential=False):
         self.model, self.clip, self.vae = model, clip, vae
         self.sampler, self.scheduler, self.steps, self.cfg = sampler, scheduler, steps, cfg
         self.resolution, self.padding = resolution, padding
         self.control_net, self.union = control_net, union
+        self.levels = levels
+        if differential and levels is not None:
+            wrapped = _differential(model)
+            if wrapped is None:
+                print("[Anatomy Fix] Differential Diffusion is not in this ComfyUI: the pass runs without it")
+            else:
+                self.model = wrapped
+        self.differential = self.model is not model
         self._texts = {}
 
     def conditioning(self, text):
@@ -80,6 +135,10 @@ class Pass(object):
         pad = P.context_padding(area, self.padding)
         piece, mask, box = P.crop(image, area, self.resolution, pad, 6.0)
         x0, y0, size = box
+        if self.differential:
+            given = differential_mask(area, self.levels, strength)[y0:y0 + size, x0:x0 + size]
+            mask = (np.clip(cv2.resize(given, (self.resolution, self.resolution), interpolation=cv2.INTER_LINEAR),
+                            0, 1) * 255).astype(np.uint8)
         pixels = torch.from_numpy(piece.astype(np.float32) / 255.0)[None]
         noise_mask = torch.from_numpy(mask.astype(np.float32) / 255.0).reshape(1, 1, *mask.shape)
         latent = {"samples": self.vae.encode(pixels[:, :, :, :3]), "noise_mask": noise_mask}
@@ -128,7 +187,10 @@ class AnatomyFix(object):
             "control_net": ("CONTROL_NET", {"tooltip": "For the Guide set in the editor."}),
             "union_controlnet": ("BOOLEAN", {"default": True, "tooltip": (
                 "The ControlNet is a union model (xinsir promax): it is told the guide's kind.")}),
-            # Written by the editor: the whole job. Hidden on the node.
+            "differential_diffusion": ("BOOLEAN", {"default": False, "tooltip": (
+                "Repaint each pixel as strongly as the strength map says (Differential Diffusion), "
+                "so the drawn parts fade into the picture at their edges.")}),
+            # Written by the editor: the whole job. Hidden on the node. Stays last.
             "layout": ("STRING", {"default": "", "multiline": False}),
         }, "hidden": {"unique_id": "UNIQUE_ID"}}
 
@@ -138,17 +200,13 @@ class AnatomyFix(object):
     CATEGORY = "image/postprocessing"
 
     def run(self, image, model, clip, vae, prompt, negative, background, variants, seed, steps, cfg, sampler_name,
-            scheduler, resolution, padding, control_net=None, union_controlnet=True, layout="", unique_id=None):
-        job = read_job(layout)
+            scheduler, resolution, padding, control_net=None, union_controlnet=True, differential_diffusion=False,
+            layout="", unique_id=None):
         frames, drafts, masks = [], [], []
-        for index, frame in enumerate(image):
-            rgb = (frame[..., :3].detach().float().cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
-            if index == 0 and unique_id is not None:
-                web.remember_node_image(unique_id, Image.fromarray(rgb))  # what the editor opens with
-            built = J.build(rgb, job)
+        for (rgb, built), frame in zip(build_frames(image, layout, unique_id), image):
             area = built.levels > 0.02
-            drafts.append(torch.from_numpy(built.draft.astype(np.float32) / 255.0))
-            masks.append(torch.from_numpy(area.astype(np.float32)))
+            drafts.append(_tensor(built.draft / 255.0))
+            masks.append(_tensor(area))
             if not built.plan():
                 print("[Anatomy Fix] nothing to do: open the editor and mark what to fix")
                 frames.append(frame[..., :3])
@@ -156,7 +214,7 @@ class AnatomyFix(object):
             if built.guide is not None and control_net is None:
                 print("[Anatomy Fix] a Guide is set but no ControlNet is connected: the pass runs without it")
             inpaint = Pass(model, clip, vae, sampler_name, scheduler, steps, cfg, resolution, padding, control_net,
-                           union_controlnet)
+                           union_controlnet, levels=built.levels, differential=differential_diffusion)
             made = J.run(rgb, built, inpaint, count=variants, seed=seed, prompt=prompt, background=background,
                          negative=negative)
             for variant in made:
@@ -168,5 +226,39 @@ class AnatomyFix(object):
         return (torch.stack(frames), torch.stack(drafts), torch.stack(masks))
 
 
-NODE_CLASS_MAPPINGS = {"AnatomyFix": AnatomyFix}
-NODE_DISPLAY_NAME_MAPPINGS = {"AnatomyFix": "Anatomy Fix"}
+class AnatomyFixDraft(object):
+    """The draft alone, without a model pass: for an inpaint model, a detailer or a pass of
+    your own. Opened in the same editor as Anatomy Fix."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "image": ("IMAGE",),
+        }, "optional": {
+            # Written by the editor: the whole job. Hidden on the node. Stays last.
+            "layout": ("STRING", {"default": "", "multiline": False}),
+        }, "hidden": {"unique_id": "UNIQUE_ID"}}
+
+    RETURN_TYPES = ("IMAGE", "MASK", "MASK")
+    RETURN_NAMES = ("draft", "mask", "strength")
+    OUTPUT_TOOLTIPS = (
+        "The picture with the tools applied, for the inpaint pass.",
+        "Where the pass may change anything.",
+        "How strongly each pixel may be repainted (0..1): the mask for Differential Diffusion at a denoise of 1.0.",
+    )
+    FUNCTION = "run"
+    CATEGORY = "image/postprocessing"
+
+    def run(self, image, layout="", unique_id=None):
+        drafts, masks, levels = [], [], []
+        for rgb, built in build_frames(image, layout, unique_id):
+            if not built.plan():
+                print("[Anatomy Fix] nothing to draft: open the editor and mark what to fix")
+            drafts.append(_tensor(built.draft / 255.0))
+            masks.append(_tensor(built.levels > 0.02))
+            levels.append(_tensor(np.clip(built.levels, 0.0, 1.0)))
+        return (torch.stack(drafts), torch.stack(masks), torch.stack(levels))
+
+
+NODE_CLASS_MAPPINGS = {"AnatomyFix": AnatomyFix, "AnatomyFixDraft": AnatomyFixDraft}
+NODE_DISPLAY_NAME_MAPPINGS = {"AnatomyFix": "Anatomy Fix", "AnatomyFixDraft": "Anatomy Fix Draft"}

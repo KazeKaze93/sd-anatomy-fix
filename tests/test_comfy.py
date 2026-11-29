@@ -70,8 +70,48 @@ class NodeJobTest(unittest.TestCase):
         nodes = load_nodes()
         if nodes is None:
             self.skipTest("torch is not installed")
+        for node in (nodes.AnatomyFix, nodes.AnatomyFixDraft):
+            optional = list(node.INPUT_TYPES()["optional"])
+            self.assertEqual(optional[-1], "layout", "saved workflows keep widget values by position")
+        # Inputs added after the first release come after the ones it had.
         optional = list(nodes.AnatomyFix.INPUT_TYPES()["optional"])
-        self.assertEqual(optional[-1], "layout", "saved workflows keep widget values by position")
+        self.assertEqual(optional[:2], ["control_net", "union_controlnet"])
+
+    def test_draft_node(self):
+        nodes = load_nodes()
+        if nodes is None:
+            self.skipTest("torch is not installed")
+        import torch
+        image = torch.full((1, 120, 160, 3), 0.8)
+        layout = json.dumps({"job": {"mask": [{"points": [[60, 60], [90, 60]], "width": 20}],
+                                     "bones": [{"points": [[70, 40], [72, 90]], "width": 8}]}})
+        draft, mask, strength = nodes.AnatomyFixDraft().run(image, layout, unique_id="d1")
+        self.assertEqual(tuple(draft.shape), (1, 120, 160, 3))
+        self.assertEqual(tuple(mask.shape), (1, 120, 160))
+        self.assertEqual(tuple(strength.shape), (1, 120, 160))
+        self.assertGreater(float(mask.sum()), 0)
+        self.assertLessEqual(float(strength.max()), 1.0)
+        self.assertTrue(bool(((strength > 0.02) == (mask > 0.5)).all()), "the mask is where the strength is")
+        self.assertIn("d1", web.NODE_IMAGES, "the editor opens on the node's image")
+        # Nothing marked: the picture comes back as it was, with an empty mask.
+        draft, mask, strength = nodes.AnatomyFixDraft().run(image, "", unique_id=None)
+        self.assertTrue(torch.allclose(draft, image, atol=1 / 255.0))
+        self.assertEqual(float(mask.sum()), 0.0)
+
+    def test_differential_mask(self):
+        nodes = load_nodes()
+        if nodes is None:
+            self.skipTest("torch is not installed")
+        levels = np.zeros((60, 60), np.float32)
+        levels[20:40, 20:40] = 0.5
+        levels[25:35, 25:35] = 0.8
+        area = levels > 0.02
+        mask = nodes.differential_mask(area, levels, 0.5)
+        self.assertAlmostEqual(float(mask[30, 30]), 1.0, places=5)  # above the pass's level: full
+        self.assertAlmostEqual(float(mask[22, 22]), 1.0, places=5)  # at it: full
+        self.assertEqual(float(mask[5, 5]), 0.0)                    # outside: untouched
+        low = nodes.differential_mask(area, levels, 1.0)
+        self.assertAlmostEqual(float(low[22, 22]), 0.5, places=5)   # half the level: half the steps
 
 
 if __name__ == "__main__":

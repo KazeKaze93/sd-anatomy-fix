@@ -4,7 +4,7 @@
 // workflow works on what the editor shows.
 import { app } from "../../scripts/app.js";
 
-const NODE_TYPE = "AnatomyFix";
+const NODE_TYPES = ["AnatomyFix", "AnatomyFixDraft"]; // both open the same editor
 const PAGE = "/anatomy_fix/ui";
 const LAYOUT = "layout";
 const BUTTON = "Open editor";
@@ -100,7 +100,7 @@ function hide(entry) {
 app.registerExtension({
     name: "sd-anatomy-fix.editor",
     async beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData.name !== NODE_TYPE) return;
+        if (!NODE_TYPES.includes(nodeData.name)) return;
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);
