@@ -6,8 +6,8 @@ Stage 1 tested the main assumption on anime pictures: a rough draft along stroke
 
 - [x] **0. Repository skeleton.** README, roadmap, license.
 - [x] **1. Bones prototype** (preset "finger"), no interface, on 2-3 images. It answers the main open question: how rough can the draft be for the model to turn it into a hand at denoise 0.4-0.5? The risk is higher on realism and lower on anime.
-- [ ] **2. Core for fingers and toes:** mask, Bones, Erase (small), Split, Donor (copy), model pass, Variants with tip count.
-- [ ] **3. Editor.**
+- [x] **2. Core for fingers and toes:** mask, Bones, Erase (small), Split, Donor (copy), model pass, Variants with tip count.
+- [x] **3. Editor.**
 - [ ] **4. Eyes:** Donor (mirror), Template (eye), gaze direction, Variants by symmetry.
 - [ ] **5. Paired details, teeth, ears, feet:** on the same Donor and Template.
 - [ ] **6. Guide** (ControlNet).
@@ -87,10 +87,10 @@ N results per run, sorted without neural networks. A hint, not a judge. No depen
 
 ## Interface
 
-- [ ] Live preview of the draft before the model runs
+- [x] Live preview of the draft before the model runs
 - [ ] One set of strokes shared by Bones and Guide, switching without redrawing
 - [ ] ControlNet tools disabled when ControlNet is missing, with a note on what to install
-- [ ] Default tool: Bones
+- [x] Default tool: Bones
 
 ## Hosts
 

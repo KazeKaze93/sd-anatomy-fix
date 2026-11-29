@@ -1,0 +1,15 @@
+/* Anatomy Fix on the host page: the buttons that open the editor, and a hidden helper row.
+   The page script gives the buttons the classes and the measured look of a tool button the
+   host made itself, so only the drawing inside is sized here. */
+.anatomyfix-tool-btn svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+/* The row that holds the hidden "to gallery" button takes no room on the page. */
+.anatomyfix-hidden,
+#anatomy_fix_bar_txt2img,
+#anatomy_fix_bar_img2img {
+    display: none !important;
+}

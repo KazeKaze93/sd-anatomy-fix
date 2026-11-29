@@ -1,0 +1,460 @@
+import { create } from 'zustand'
+
+import { api } from './api'
+import { tellHost, type HostMessage } from './bridge'
+import type {
+  BoneItem,
+  CreaseItem,
+  DonorItem,
+  DraftInfo,
+  Job,
+  Levels,
+  Line,
+  Look,
+  MaskStroke,
+  Model,
+  Options,
+  Point,
+  Prompts,
+  RunState,
+  SessionInfo,
+  Showing,
+  ToolId,
+  ToolSettings,
+} from './types'
+
+/** The marks the user placed: what Undo steps through. */
+export interface Marks {
+  mask: MaskStroke[]
+  bones: BoneItem[]
+  creases: CreaseItem[]
+  donors: DonorItem[]
+}
+
+const EMPTY: Marks = { mask: [], bones: [], creases: [], donors: [] }
+
+const LOOK: Look = { outline: 0, shading: 0.6, surface: 0.5, depth: 0.5 }
+const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.55 }
+const MODEL: Model = { steps: 28, cfg: 5, sampler: 'Euler a', resolution: 1024, padding: 48, blur: 6, count: 4, seed: -1 }
+const TOOLS: ToolSettings = {
+  brush: 40,
+  erase: false,
+  width: 22,
+  preset: 'finger',
+  fanKind: 'hand',
+  thumb: 'left',
+  spread: 1,
+  mirror: false,
+}
+
+interface State {
+  options: Options | null
+  session: SessionInfo | null
+  tab: string
+  embedded: boolean
+  status: string
+  error: string
+  busy: boolean
+
+  marks: Marks
+  past: Marks[]
+  future: Marks[]
+  selected: string | null
+  tool: ToolId
+  tools: ToolSettings
+  look: Look
+  levels: Levels
+  model: Model
+  prompts: Prompts
+
+  draft: DraftInfo | null
+  showing: Showing
+  run: RunState | null
+  seed: number | null
+  resultVersion: number
+}
+
+let uid = 0
+export const newId = () => `m${Date.now().toString(36)}${(uid++).toString(36)}`
+
+export const useStore = create<State>(() => ({
+  options: null,
+  session: null,
+  tab: 'txt2img',
+  embedded: false,
+  status: '',
+  error: '',
+  busy: false,
+
+  marks: EMPTY,
+  past: [],
+  future: [],
+  selected: null,
+  tool: 'bones',
+  tools: TOOLS,
+  look: LOOK,
+  levels: LEVELS,
+  model: MODEL,
+  prompts: { prompt: '', background: '', negative: '' },
+
+  draft: null,
+  showing: 'image',
+  run: null,
+  seed: null,
+  resultVersion: 0,
+}))
+
+const set = useStore.setState
+const get = useStore.getState
+
+function fail(error: unknown) {
+  set({ error: error instanceof Error ? error.message : String(error), busy: false })
+}
+
+// ---------------------------------------------------------------- the job
+
+export function jobOf(marks: Marks, look: Look, levels: Levels): Job {
+  return {
+    mask: marks.mask,
+    bones: marks.bones.map(({ points, width, preset }) => ({ points, width, preset })),
+    creases: marks.creases.map(({ points, width }) => ({ points, width })),
+    donors: marks.donors
+      .filter((d) => d.source.length >= 3 && d.from && d.to)
+      .map((d) => ({ source: d.source, from: d.from as Line, to: d.to as Line, mirror: d.mirror })),
+    look,
+    levels,
+  }
+}
+
+export function currentJob(): Job {
+  const { marks, look, levels } = get()
+  return jobOf(marks, look, levels)
+}
+
+export function isEmpty(marks: Marks) {
+  return !marks.mask.length && !marks.bones.length && !marks.creases.length && !marks.donors.length
+}
+
+/** Change the marks, keeping the old ones for Undo. */
+export function edit(change: (marks: Marks) => Marks) {
+  const { marks, past } = get()
+  const next = change(marks)
+  if (next === marks) return
+  set({ marks: next, past: [...past, marks].slice(-80), future: [] })
+  schedulePreview()
+}
+
+/** Change the marks while a drag goes on: no Undo step for every move. */
+export function editLive(change: (marks: Marks) => Marks) {
+  set({ marks: change(get().marks) })
+}
+
+/** The point a drag started from goes into Undo once, when it starts. */
+export function beginEdit() {
+  const { marks, past } = get()
+  set({ past: [...past, marks].slice(-80), future: [] })
+}
+
+export function endEdit() {
+  schedulePreview()
+}
+
+export function undoMarks() {
+  const { past, marks, future } = get()
+  if (!past.length) return
+  set({ marks: past[past.length - 1], past: past.slice(0, -1), future: [marks, ...future] })
+  schedulePreview()
+}
+
+export function redoMarks() {
+  const { past, marks, future } = get()
+  if (!future.length) return
+  set({ marks: future[0], future: future.slice(1), past: [...past, marks] })
+  schedulePreview()
+}
+
+export function clearMarks() {
+  edit((marks) => (isEmpty(marks) ? marks : EMPTY))
+  set({ selected: null })
+}
+
+export function removeSelected() {
+  const id = get().selected
+  if (!id) return
+  edit((m) => ({
+    ...m,
+    bones: m.bones.filter((b) => b.id !== id),
+    creases: m.creases.filter((c) => c.id !== id),
+    donors: m.donors.filter((d) => d.id !== id),
+  }))
+  set({ selected: null })
+}
+
+export function setTool(tool: ToolId) {
+  set({ tool, selected: tool === 'move' ? get().selected : null })
+}
+
+export function setTools(change: Partial<ToolSettings>) {
+  set({ tools: { ...get().tools, ...change } })
+}
+
+export function setLook(change: Partial<Look>) {
+  set({ look: { ...get().look, ...change } })
+  schedulePreview()
+  persist()
+}
+
+export function setLevels(change: Partial<Levels>) {
+  set({ levels: { ...get().levels, ...change } })
+  schedulePreview()
+  persist()
+}
+
+export function setModel(change: Partial<Model>) {
+  set({ model: { ...get().model, ...change } })
+  persist()
+}
+
+export function setPrompts(change: Partial<Prompts>) {
+  set({ prompts: { ...get().prompts, ...change } })
+  if ('background' in change) persist()
+}
+
+/** A whole hand or foot of bones from one line, laid out by the server. */
+export async function addFan(line: Line) {
+  const { tools } = get()
+  try {
+    const answer = await api.fan(line, tools.fanKind, tools.thumb, tools.spread, 0)
+    edit((m) => ({ ...m, bones: [...m.bones, ...answer.bones.map((b) => ({ ...b, id: newId() }))] }))
+  } catch (error) {
+    fail(error)
+  }
+}
+
+// ---------------------------------------------------------------- the preview
+
+let previewTimer = 0
+let previewAsked = 0
+
+export function schedulePreview() {
+  window.clearTimeout(previewTimer)
+  previewTimer = window.setTimeout(preview, 300)
+}
+
+async function preview() {
+  const { session, marks } = get()
+  if (!session) return
+  if (isEmpty(marks)) {
+    set({ draft: null, showing: get().showing === 'draft' || get().showing === 'levels' ? 'image' : get().showing })
+    return
+  }
+  const asked = ++previewAsked
+  try {
+    const draft = await api.draft(session.session, currentJob())
+    if (asked !== previewAsked) return // a newer one is on its way
+    const showing = get().showing
+    set({ draft, error: '', showing: showing === 'image' ? 'draft' : showing })
+  } catch (error) {
+    if (asked === previewAsked) fail(error)
+  }
+}
+
+// ---------------------------------------------------------------- settings
+
+let persistTimer = 0
+
+function persist() {
+  window.clearTimeout(persistTimer)
+  persistTimer = window.setTimeout(() => {
+    const { look, levels, model, prompts } = get()
+    api.saveSettings({ look, levels, model: { ...model, background: prompts.background } }).catch(() => {
+      // keeping the settings is a convenience: the editor works without it
+    })
+  }, 400)
+}
+
+// ---------------------------------------------------------------- opening an image
+
+export async function start(embedded: boolean) {
+  set({ embedded })
+  try {
+    const options = await api.options()
+    const saved = options.settings
+    set({
+      options,
+      look: { ...LOOK, ...options.defaults.look, ...saved.look },
+      levels: { ...LEVELS, ...options.defaults.levels, ...saved.levels },
+      model: { ...MODEL, ...options.defaults.model, ...saved.model },
+      prompts: { ...get().prompts, background: saved.model.background || '' },
+    })
+    const { model } = get()
+    if (options.samplers.length && !options.samplers.includes(model.sampler)) {
+      set({ model: { ...model, sampler: options.samplers[0] } })
+    }
+  } catch (error) {
+    fail(error)
+  }
+}
+
+let opened = 0
+
+export async function hostOpened(message: HostMessage) {
+  const mine = ++opened
+  set({ tab: message.tab || 'txt2img' })
+  document.documentElement.classList.toggle('dark', message.theme !== 'light')
+  if (!message.image) {
+    set({ status: 'Generate an image first, or open one from the gallery.' })
+    return
+  }
+  set({ busy: true, status: 'Opening the image…', error: '' })
+  try {
+    const blob = await fetch(message.image.url).then((response) => {
+      if (!response.ok) throw new Error(`Could not read the gallery image (${response.status}).`)
+      return response.blob()
+    })
+    const session = await api.upload(blob, message.image.name)
+    if (mine !== opened) return
+    opened_(session)
+  } catch (error) {
+    fail(error)
+  }
+}
+
+export async function openFile(file: File) {
+  set({ busy: true, status: 'Opening the image…', error: '' })
+  try {
+    opened_(await api.upload(file, file.name))
+  } catch (error) {
+    fail(error)
+  }
+}
+
+function opened_(session: SessionInfo) {
+  set({
+    session,
+    busy: false,
+    status: '',
+    marks: EMPTY,
+    past: [],
+    future: [],
+    selected: null,
+    draft: null,
+    run: null,
+    seed: null,
+    showing: 'image',
+    prompts: { ...get().prompts, prompt: session.prompt, negative: session.negative },
+  })
+}
+
+// ---------------------------------------------------------------- the run
+
+let pollTimer = 0
+
+export async function runVariants() {
+  const { session, model, prompts } = get()
+  if (!session) return
+  window.clearTimeout(pollTimer)
+  set({ error: '', seed: null })
+  try {
+    const run = await api.run(session.session, currentJob(), { ...model, ...prompts })
+    set({ run })
+    poll()
+  } catch (error) {
+    fail(error)
+  }
+}
+
+function poll() {
+  const { session } = get()
+  if (!session) return
+  pollTimer = window.setTimeout(async () => {
+    try {
+      const run = await api.runState(session.session)
+      const first = !get().run?.variants?.length && run.variants?.length
+      set({ run, error: run.error || '' })
+      if (first && run.variants) showVariant(run.variants[0].seed)
+      if (!run.done) poll()
+    } catch (error) {
+      fail(error)
+    }
+  }, 700)
+}
+
+export async function stopRun() {
+  const { session } = get()
+  if (!session) return
+  try {
+    set({ run: await api.stop(session.session) })
+  } catch (error) {
+    fail(error)
+  }
+}
+
+export function showVariant(seed: number) {
+  set({ seed, showing: 'variant' })
+}
+
+export function setShowing(showing: Showing) {
+  set({ showing })
+}
+
+/** The variant on show becomes the result: what "To gallery" and "Save" take. */
+export async function useVariant() {
+  const { session, seed } = get()
+  if (!session || seed === null) return
+  try {
+    const answer = await api.pick(session.session, seed)
+    set({ resultVersion: answer.version, status: `Variant ${seed} is the result.` })
+    return true
+  } catch (error) {
+    fail(error)
+    return false
+  }
+}
+
+/** Go on fixing from the chosen variant: it becomes the image, the marks are cleared. */
+export async function goOn() {
+  const { session } = get()
+  if (!session || !(await useVariant())) return
+  try {
+    opened_(await api.apply(session.session))
+    set({ status: 'Going on from the chosen variant. Undo image brings the old one back.' })
+  } catch (error) {
+    fail(error)
+  }
+}
+
+export async function undoImage() {
+  const { session } = get()
+  if (!session) return
+  try {
+    opened_(await api.undo(session.session))
+  } catch (error) {
+    fail(error)
+  }
+}
+
+export async function toGallery() {
+  const { session, seed } = get()
+  if (!session) return
+  if (seed !== null && !(await useVariant())) return
+  tellHost({ type: 'AF_TO_GALLERY', session: session.session })
+}
+
+export async function save() {
+  const { session, seed, tab } = get()
+  if (!session) return
+  if (seed !== null && !(await useVariant())) return
+  try {
+    const answer = await api.save(session.session, tab)
+    set({ status: `Saved: ${answer.path}` })
+  } catch (error) {
+    fail(error)
+  }
+}
+
+export function close() {
+  tellHost({ type: 'AF_CLOSE' })
+}
+
+export type { Point }

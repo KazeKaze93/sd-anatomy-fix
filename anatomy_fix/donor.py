@@ -40,8 +40,8 @@ def transform(source_line, target_line, mirror=False):
 
 
 def place(rgb, source_mask, source_line, target_line, mirror=False, feather=None, match=0.6,
-          clear=None):
-    # type: (np.ndarray, np.ndarray, Sequence[Sequence[float]], Sequence[Sequence[float]], bool, Optional[float], float, Optional[np.ndarray]) -> Tuple[np.ndarray, np.ndarray]
+          clear=None, source_image=None):
+    # type: (np.ndarray, np.ndarray, Sequence[Sequence[float]], Sequence[Sequence[float]], bool, Optional[float], float, Optional[np.ndarray], Optional[np.ndarray]) -> Tuple[np.ndarray, np.ndarray]
     """Copy the outlined fragment onto the target line. Returns (image, where the copy lies
     as a float alpha map).
 
@@ -52,6 +52,8 @@ def place(rgb, source_mask, source_line, target_line, mirror=False, feather=None
              that is the bad fragment, or the background where a finger is missing.
     clear    a bool mask of the bad fragment, painted over before the copy is laid down, so
              that no part of it shows past the copy's edge
+    source_image  the picture the fragment is taken from, when it is not `rgb` (the copy
+             comes from the original, not from a draft other tools have drawn on)
     """
     h, w = rgb.shape[:2]
     m = transform(source_line, target_line, mirror)
@@ -61,7 +63,8 @@ def place(rgb, source_mask, source_line, target_line, mirror=False, feather=None
     if clear is not None and clear.any():
         copy_color = np.median(rgb[source_mask].astype(np.float32), axis=0) if source_mask.any() else None
         base = erase(rgb, clear, None, copy_color)
-    moved = cv2.warpAffine(rgb, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    taken = rgb if source_image is None else source_image
+    moved = cv2.warpAffine(taken, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
     shape = cv2.warpAffine(source_mask.astype(np.float32), m, (w, h), flags=cv2.INTER_LINEAR)
     inner = shape > 0.5
     if not inner.any():
@@ -73,8 +76,8 @@ def place(rgb, source_mask, source_line, target_line, mirror=False, feather=None
     paint = moved.astype(np.float32)
     if match > 0:
         radius = max(3.0, 0.08 * length)
-        there = disk_pixels(rgb, target_line[0], radius)
-        here = disk_pixels(rgb, source_line[0], radius)
+        there = disk_pixels(taken, target_line[0], radius)
+        here = disk_pixels(taken, source_line[0], radius)
         if len(there) and len(here):
             shift = (np.array(middle_color(there), np.float32) - np.array(middle_color(here), np.float32)) * match
             paint = paint + shift[None, None, :]
