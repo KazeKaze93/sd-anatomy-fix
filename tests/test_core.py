@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from anatomy_fix import bones as B  # noqa: E402
 from anatomy_fix import donor as D  # noqa: E402
 from anatomy_fix import erase as E  # noqa: E402
+from anatomy_fix import web  # noqa: E402
 from anatomy_fix import job as J  # noqa: E402
 from anatomy_fix import passes as P  # noqa: E402
 from anatomy_fix import split as SP  # noqa: E402
@@ -179,9 +180,21 @@ class PassesTest(unittest.TestCase):
         self.assertEqual(piece.shape, (256, 256, 3))
         out = P.paste(img, np.zeros_like(piece), area, box)
         self.assertTrue((out[area] < 5).all())
+        # The box of a square given in three numbers still works.
+        self.assertTrue((P.paste(img, np.zeros_like(piece), area, box[:3]) == out).all())
         far = np.ones((300, 400), bool)
         far[60:190, 160:300] = False
         self.assertTrue((out[far] == img[far]).all())
+
+
+    def test_an_area_longer_than_a_square_is_shown_whole(self):
+        img = np.zeros((900, 300, 3), np.uint8)
+        area = np.zeros((900, 300), bool)
+        area[20:880, 100:200] = True
+        piece, mask, (x0, y0, width, height) = P.crop(img, area, side=512)
+        self.assertEqual((y0, height), (0, 900))
+        self.assertEqual(piece.shape[:2], mask.shape)
+        self.assertEqual(max(piece.shape), 512)
 
 
 class JobTest(unittest.TestCase):
@@ -212,6 +225,59 @@ class JobTest(unittest.TestCase):
         built = J.build(img, {"mask": [{"points": [[150, 250]], "width": 40}]})
         self.assertEqual([p.role for p in built.plan()], ["background"])
         self.assertIsNone(built.counting(img))
+
+    def passes_of(self, given):
+        """What reaches the model for a job: (role, prompt, negative, strength) of each pass."""
+        img = scene()
+        built = J.build(img, web.clean_job(given))
+        seen = []
+
+        def inpaint(image, area, prompt, negative, strength, seed):
+            seen.append((prompt, negative, round(strength, 2)))
+            return image
+
+        J.run(img, built, inpaint, count=1, seed=1, prompt="hand, five fingers", background="wall", negative="lowres")
+        return built, [(one.role,) + got for one, got in zip(built.plan(), seen)]
+
+    def test_a_painted_hand_is_mended_with_the_users_words(self):
+        # It went to the model as an empty wall with "hand, fingers" forbidden, on a filled patch.
+        painted = {"paint": "mend", "mask": [{"points": [[150, 75], [150, 200]], "width": 120}]}
+        built, seen = self.passes_of(painted)
+        self.assertEqual(seen, [("mend", "hand, five fingers", "lowres", 0.75)])
+        self.assertTrue((built.draft == scene()).all(), "the pass starts from what is there")
+        self.assertFalse(built.erased.any())
+
+    def test_erasing_is_a_choice_of_its_own(self):
+        stroke = [{"points": [[150, 250]], "width": 40}]
+        for given in ({"paint": "erase", "mask": stroke}, {"mask": stroke}):  # the second: a job of 0.2.0
+            _, seen = self.passes_of(given)
+            self.assertEqual([one[:2] for one in seen], [("background", "wall")])
+            self.assertIn("fingers", seen[0][2])
+
+    def test_under_a_figure_the_paint_still_makes_room(self):
+        _, seen = self.passes_of(dict(self.job(), paint="mend"))
+        self.assertEqual([one[0] for one in seen], ["background", "subject"])
+        copy = {"source": [[100, 100], [130, 100], [130, 130]], "from": [[100, 100], [130, 130]],
+                "to": [[200, 200], [230, 230]]}
+        _, seen = self.passes_of({"paint": "mend", "donors": [copy],
+                                  "mask": [{"points": [[150, 280]], "width": 30}]})
+        self.assertEqual([one[0] for one in seen], ["background", "subject"])
+
+    def test_around_an_eye_or_a_crease_the_paint_is_mended_and_the_drawing_kept(self):
+        eye = {"inner": [120, 200], "outer": [180, 200], "iris": [150, 200], "radius": 10}
+        built, seen = self.passes_of({"paint": "mend", "eyes": [eye],
+                                      "mask": [{"points": [[150, 200]], "width": 130}]})
+        self.assertEqual([(one[0], one[1]) for one in seen],
+                         [("mend", "hand, five fingers"), ("subject", "hand, five fingers")])
+        self.assertLess(seen[1][3], 0.6, "the drawn eye keeps its own strength")
+        crease = {"points": [[150, 180], [150, 220]], "width": 20}
+        _, seen = self.passes_of({"paint": "mend", "creases": [crease],
+                                  "mask": [{"points": [[150, 200]], "width": 130}]})
+        self.assertEqual([one[0] for one in seen], ["mend", "subject"])
+
+    def test_the_strength_of_mending_is_the_users(self):
+        given = {"paint": "mend", "mask": [{"points": [[150, 100]], "width": 60}], "levels": {"mended": 0.6}}
+        self.assertEqual(self.passes_of(given)[1][0][3], 0.6)
 
     def test_build_nothing(self):
         built = J.build(scene(), {})

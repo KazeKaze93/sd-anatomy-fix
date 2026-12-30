@@ -8,6 +8,9 @@ with a soft edge) and feeds the result of one pass into the next.
 Erased areas get a pass of their own, first, with a prompt that names only the background.
 A single pass over everything gives the erased place the full prompt, and with "hand" and
 "fingers" in it the model draws a finger into a hole the shape of the finger just erased.
+
+A place only painted over is not erased: it gets a pass with the user's own prompt, over what
+is there. (It was taken for erased once, and a painted hand came back as a wall.)
 """
 from typing import List, Optional, Tuple
 
@@ -42,6 +45,7 @@ class Pass(object):
     area      bool mask of the pixels the model may change
     strength  denoise
     role      "background": the prompt names only what lies behind (the erased place);
+              "mend": the full prompt, over a place painted to be mended, with no draft in it;
               "subject": the full prompt (the drawn fingers, the copy, the crease)
     guide     a Guide for a subject pass, or None
     """
@@ -56,13 +60,15 @@ class Pass(object):
         return "Pass(%s, %.2f, %d px)" % (self.role, self.strength, int(self.area.sum()))
 
 
-def plan(levels, erased=None, floor=0.02, guide=None):
-    # type: (np.ndarray, Optional[np.ndarray], float, Optional[Guide]) -> List[Pass]
+def plan(levels, erased=None, floor=0.02, guide=None, mended=None):
+    # type: (np.ndarray, Optional[np.ndarray], float, Optional[Guide], Optional[np.ndarray]) -> List[Pass]
     """Passes from a strength map (float, 0..1, as the tools' strength_map gives it).
 
     erased  bool mask of what a tool painted over (bones.erased_area). It gets a background
             pass first, at the map's top level there. Which pixels were erased is the
             tool's to say: a high level alone does not mean it (a copy's edge is high too).
+    mended  bool mask of what the user painted over to be mended. It gets a pass of its own
+            with the user's prompt, before the drawn parts, which are kept at a lower level.
     Everything else that may change gets one subject pass, at the level most of it has,
     with the `guide` when there is one (a background pass has nothing to follow).
     """
@@ -73,7 +79,10 @@ def plan(levels, erased=None, floor=0.02, guide=None):
     erased = (erased & used) if erased is not None else np.zeros(levels.shape, bool)
     if erased.any():
         passes.append(Pass(erased, float(levels[erased].max()), "background"))
-    rest = used & ~erased
+    mended = (mended & used & ~erased) if mended is not None else np.zeros(levels.shape, bool)
+    if mended.any():
+        passes.append(Pass(mended, float(levels[mended].max()), "mend"))
+    rest = used & ~erased & ~mended
     if rest.any():
         # Most of the area sits at the tool's level; its soft edges pull the median down.
         passes.append(Pass(rest, float(np.percentile(levels[rest], 75)), "subject", guide))
@@ -143,26 +152,43 @@ def soft_mask(area, levels, strength, blur=6.0):
     return np.minimum(soft_edge(area, blur), share).astype(np.float32)
 
 
-def crop(image, area, side=1024, pad=48, blur=6.0):
-    # type: (np.ndarray, np.ndarray, int, int, float) -> Tuple[np.ndarray, np.ndarray, Tuple[int, int, int]]
-    """The square the model works on: (image at side x side, its mask as uint8 0..255,
-    (x0, y0, size) in the full picture)."""
-    x0, y0, size = crop_box(area, context_padding(area, pad))
-    piece = cv2.resize(image[y0:y0 + size, x0:x0 + size], (side, side), interpolation=cv2.INTER_LANCZOS4)
-    soft = soft_edge(area, blur)[y0:y0 + size, x0:x0 + size]
-    mask = cv2.resize(soft, (side, side), interpolation=cv2.INTER_LINEAR)
-    return piece, (np.clip(mask, 0, 1) * 255).astype(np.uint8), (x0, y0, size)
+def crop_rect(mask, pad, side):
+    # type: (np.ndarray, int, int) -> Tuple[int, int, int, int]
+    """The place the model works on: the square of crop_box, or, where the mask is longer than
+    a square inside the picture can hold (a figure or a background the picture's full height),
+    the rectangle around it with `pad` to spare: (x0, y0, width, height)."""
+    x0, y0, size = crop_box(mask, pad)
+    ys, xs = np.nonzero(mask)
+    if ys.max() - ys.min() + 1 <= size and xs.max() - xs.min() + 1 <= size:
+        return x0, y0, size, size
+    h, w = mask.shape
+    x0, y0 = max(0, int(xs.min()) - pad), max(0, int(ys.min()) - pad)
+    x1, y1 = min(w, int(xs.max()) + 1 + pad), min(h, int(ys.max()) + 1 + pad)
+    return x0, y0, x1 - x0, y1 - y0
+
+
+def crop(image, area, side=1024, pad=48, blur=6.0, step=8):
+    # type: (np.ndarray, np.ndarray, int, int, float, int) -> Tuple[np.ndarray, np.ndarray, Tuple[int, int, int, int]]
+    """The place the model works on (crop_rect): (image with its longer side at `side`, in
+    multiples of `step`, its mask as uint8 0..255, (x0, y0, width, height) in the full picture)."""
+    x0, y0, width, height = crop_rect(area, context_padding(area, pad), side)
+    scale = float(side) / max(width, height)
+    size = (max(step, int(round(width * scale / step)) * step), max(step, int(round(height * scale / step)) * step))
+    piece = cv2.resize(image[y0:y0 + height, x0:x0 + width], size, interpolation=cv2.INTER_LANCZOS4)
+    soft = soft_edge(area, blur)[y0:y0 + height, x0:x0 + width]
+    mask = cv2.resize(soft, size, interpolation=cv2.INTER_LINEAR)
+    return piece, (np.clip(mask, 0, 1) * 255).astype(np.uint8), (x0, y0, width, height)
 
 
 def paste(image, result, area, box, blur=6.0):
-    # type: (np.ndarray, np.ndarray, np.ndarray, Tuple[int, int, int], float) -> np.ndarray
-    """Put the model's square back into the full picture, through the area's soft edge:
-    nothing outside it changes."""
-    x0, y0, size = box
-    back = cv2.resize(result, (size, size), interpolation=cv2.INTER_AREA).astype(np.float32)
-    a = soft_edge(area, blur)[y0:y0 + size, x0:x0 + size, None]
+    # type: (np.ndarray, np.ndarray, np.ndarray, Tuple[int, ...], float) -> np.ndarray
+    """Put the model's piece back into the full picture, through the area's soft edge:
+    nothing outside it changes. `box` is crop's (x0, y0, width, height), or (x0, y0, side)."""
+    x0, y0, width, height = box if len(box) == 4 else (box[0], box[1], box[2], box[2])
+    back = cv2.resize(result, (width, height), interpolation=cv2.INTER_AREA).astype(np.float32)
+    a = soft_edge(area, blur)[y0:y0 + height, x0:x0 + width, None]
     out = image.astype(np.float32).copy()
-    out[y0:y0 + size, x0:x0 + size] = out[y0:y0 + size, x0:x0 + size] * (1.0 - a) + back * a
+    out[y0:y0 + height, x0:x0 + width] = out[y0:y0 + height, x0:x0 + width] * (1.0 - a) + back * a
     return np.clip(out, 0, 255).astype(np.uint8)
 
 

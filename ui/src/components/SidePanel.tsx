@@ -2,11 +2,53 @@ import { Play, Square } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Field, Input, Section, Select, SliderField, SwitchField, Textarea, ToggleGroup } from '@/components/ui/controls'
-import { POSES, copyAgain, isEmpty, modelFor, setModelItem, setPose, runVariants, setEye, setGaze, setGuide, setLevels, setLook, setModel, setMouth, setPrompts, setTools, stopRun, useStore } from '@/store'
+import { POSES, copyAgain, isEmpty, modelFor, setModelItem, setPose, runVariants, setEye, setGaze, setGuide, setLevels, setLook, setModel, setMouth, setPaint, setPrompts, setTools, stopRun, useStore } from '@/store'
 import type { GuideKind } from '@/types'
-import type { Preset } from '@/types'
+import type { Paint, PlannedPass, Preset } from '@/types'
 
 const pct = (value: number) => `${Math.round(value * 100)}%`
+
+const PASS_NAMES: Record<PlannedPass['role'], string> = { background: 'Erase into the background', mend: 'Mend what is there', subject: 'Blend in what is drawn' }
+
+/** What the mask does. Under bones, a 3D hand or a copy it always makes room for them. */
+function PaintField() {
+  const paint = useStore((s) => s.paint)
+  const marks = useStore((s) => s.marks)
+  const figure = marks.bones.length > 0 || marks.models.length > 0 || marks.donors.length > 0
+  if (figure) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        What you paint over makes room for what you placed: it is repainted as the background, and the bones, the 3D hand or the copy go on top.
+      </p>
+    )
+  }
+  return (
+    <>
+      <Field label="The painted place">
+        <ToggleGroup<Paint>
+          value={paint}
+          onValueChange={setPaint}
+          items={[
+            { value: 'mend', label: 'Mend' },
+            { value: 'erase', label: 'Erase' },
+          ]}
+        />
+      </Field>
+      {paint === 'mend' ? (
+        <p className="text-xs text-muted-foreground">
+          The model repaints what is there by your prompt. Paint the whole hand, not only the bad finger, and write what it should be: an open hand, palm, five fingers.
+        </p>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground">
+            What is there is taken away and the background painted in its place. Your prompt is not used: name what is behind it in Background below (a wall, the sky, a sleeve).
+          </p>
+          <Button size="sm" variant="secondary" onClick={() => setLevels({ erased: 1 })}>Large area: erase fully</Button>
+        </>
+      )}
+    </>
+  )
+}
 
 function ToolSection() {
   const tool = useStore((s) => s.tool)
@@ -16,11 +58,7 @@ function ToolSection() {
       <Section title="Mask">
         <SliderField label="Brush" value={tools.brush} min={4} max={400} step={1} format={(v) => `${v}px`} onChange={(brush) => setTools({ brush })} />
         <SwitchField label="Eraser (or hold Alt)" checked={tools.erase} onChange={(erase) => setTools({ erase })} />
-        <Button size="sm" variant="secondary" onClick={() => setLevels({ erased: 1 })}>Large area: erase fully</Button>
-        <p className="text-xs text-muted-foreground">For an extra arm or leg: the painted place is repainted at full strength. Name what is behind it in Background below (a wall, the sky, a sleeve).</p>
-        <p className="text-xs text-muted-foreground">
-          Paint over what is wrong. With bones placed, the painted area is painted over before the fingers are drawn; alone, it is just erased and repainted.
-        </p>
+        <PaintField />
       </Section>
     )
   }
@@ -257,6 +295,9 @@ function RunSection() {
   const limits = options?.limits ?? {}
   const running = !!run?.run && !run.done
   const hasBackground = draft?.plan.some((p) => p.role === 'background')
+  // The button says what will be done with the marks there are.
+  const roles = new Set(draft?.plan.map((p) => p.role))
+  const verb = roles.size !== 1 ? 'Run' : roles.has('background') ? 'Erase' : roles.has('mend') ? 'Mend' : 'Run'
   const canRun = !!options?.canInpaint && !isEmpty(marks) && !busy
   const node = useStore((s) => s.node)
 
@@ -268,7 +309,7 @@ function RunSection() {
           <div className="rounded-md border px-2.5 py-2 text-xs text-muted-foreground">
             {draft.plan.map((p, i) => (
               <div key={i}>
-                {i + 1}. {p.role === 'background' ? 'Background' : 'Fix'} at {pct(p.strength)}
+                {i + 1}. {PASS_NAMES[p.role]} at {pct(p.strength)}
               </div>
             ))}
           </div>
@@ -319,7 +360,7 @@ function RunSection() {
         <div className="rounded-md border px-2.5 py-2 text-xs text-muted-foreground">
           {draft.plan.map((p, i) => (
             <div key={i}>
-              {i + 1}. {p.role === 'background' ? 'Background' : 'Fix'} at {pct(p.strength)}
+              {i + 1}. {PASS_NAMES[p.role]} at {pct(p.strength)}
             </div>
           ))}
           {draft.expected !== null && <div>Variants are sorted by tip count; {draft.expected} expected.</div>}
@@ -338,7 +379,7 @@ function RunSection() {
           </Button>
         ) : (
           <Button className="flex-1" disabled={!canRun} onClick={() => void runVariants()}>
-            <Play /> Run {model.count} variant{model.count === 1 ? '' : 's'}
+            <Play /> {verb === 'Run' ? 'Run' : `${verb}:`} {model.count} variant{model.count === 1 ? '' : 's'}
           </Button>
         )}
       </div>
@@ -430,6 +471,7 @@ function LookSection() {
       </Section>
       <Section title="Strength" defaultOpen={false}>
         <SliderField label="Drawn fingers" hint="Low keeps the count and place you drew; high lets the model redraw more." value={levels.drawn} min={0.1} max={0.9} step={0.05} format={pct} onChange={(drawn) => setLevels({ drawn })} />
+        <SliderField label="Mended place" hint="Around 75% the hand keeps its pose. Lower leaves the mistake, near 100% the model paints something else." value={levels.mended} min={0.1} max={1} step={0.05} format={pct} onChange={(mended) => setLevels({ mended })} />
         <SliderField label="Erased place" hint="High, so the shape of what was erased does not come back." value={levels.erased} min={0.3} max={1} step={0.05} format={pct} onChange={(erased) => setLevels({ erased })} />
         <SliderField label="Split" value={levels.split} min={0.1} max={0.9} step={0.05} format={pct} onChange={(split) => setLevels({ split })} />
         <SliderField label="Copy" value={levels.copy} min={0.1} max={0.9} step={0.05} format={pct} onChange={(copy) => setLevels({ copy })} />

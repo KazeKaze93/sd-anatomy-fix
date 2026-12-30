@@ -19,6 +19,7 @@ import type {
   MaskStroke,
   Model,
   Options,
+  Paint,
   Point,
   Prompts,
   RunState,
@@ -60,7 +61,7 @@ export const POSES: Record<'hand' | 'foot', Record<string, [number[], number]>> 
 }
 
 const LOOK: Look = { outline: 0, shading: 0.6, surface: 0.5, depth: 0.5, lash: 0.3, color: null }
-const LEVELS: Levels = { drawn: 0.5, erased: 0.9, split: 0.45, copy: 0.35, edge: 0.45, eye: 0.5, teeth: 0.45 }
+const LEVELS: Levels = { drawn: 0.5, erased: 0.9, mended: 0.75, split: 0.45, copy: 0.35, edge: 0.45, eye: 0.5, teeth: 0.45 }
 const MODEL: Model = { steps: 28, cfg: 5, sampler: 'Euler a', resolution: 1024, padding: 48, blur: 6, count: 4, seed: -1, soft: false }
 const TOOLS: ToolSettings = {
   brush: 40,
@@ -96,6 +97,7 @@ interface State {
   prompts: Prompts
   /** Where the redrawn irises look, in iris radii. */
   gaze: [number, number]
+  paint: Paint
   guide: GuideSettings
 
   draft: DraftInfo | null
@@ -129,6 +131,7 @@ export const useStore = create<State>(() => ({
   model: MODEL,
   prompts: { prompt: '', background: '', negative: '' },
   gaze: [0, 0],
+  paint: 'mend',
   guide: { kind: 'none', weight: 0.6, end: 0.6, model: '' },
 
   draft: null,
@@ -162,10 +165,12 @@ export function jobOf(
   gaze: [number, number] = [0, 0],
   guide: GuideSettings | null = null,
   models: string[] = [],
+  paint: Paint = 'mend',
 ): Job {
   const model = guide && guide.kind !== 'none' ? modelFor(guide.kind, guide.model, models) : ''
   return {
     mask: marks.mask,
+    paint,
     bones: marks.bones.map(({ points, width, preset }) => ({ points, width, preset })),
     creases: marks.creases.map(({ points, width }) => ({ points, width })),
     donors: marks.donors
@@ -182,8 +187,8 @@ export function jobOf(
 }
 
 export function currentJob(): Job {
-  const { marks, look, levels, gaze, guide, options } = get()
-  return jobOf(marks, look, levels, gaze, guide, options?.controlnets ?? [])
+  const { marks, look, levels, gaze, guide, options, paint } = get()
+  return jobOf(marks, look, levels, gaze, guide, options?.controlnets ?? [], paint)
 }
 
 export function isEmpty(marks: Marks) {
@@ -270,6 +275,11 @@ export function setLevels(change: Partial<Levels>) {
 
 export function setGuide(change: Partial<GuideSettings>) {
   set({ guide: { ...get().guide, ...change } })
+  schedulePreview()
+}
+
+export function setPaint(paint: Paint) {
+  set({ paint })
   schedulePreview()
 }
 
@@ -411,6 +421,8 @@ function restore(state: NodeState) {
   if (isObject(state.look)) set({ look: { ...get().look, ...(state.look as Partial<Look>) } })
   if (isObject(state.levels)) set({ levels: { ...get().levels, ...(state.levels as Partial<Levels>) } })
   if (Array.isArray(state.gaze) && state.gaze.length === 2) set({ gaze: state.gaze as [number, number] })
+  // A node marked before 0.3.0: its mask erased, and still does.
+  set({ paint: state.paint === 'erase' || (state.paint === undefined && list('mask').length > 0) ? 'erase' : 'mend' })
   if (isObject(state.guide)) set({ guide: { ...get().guide, ...(state.guide as Partial<GuideSettings>) } })
   schedulePreview()
 }
@@ -422,15 +434,15 @@ function scheduleState() {
   if (!get().node) return
   window.clearTimeout(stateTimer)
   stateTimer = window.setTimeout(() => {
-    const { marks, look, levels, gaze, guide } = get()
-    tellHost({ type: 'AF_STATE', state: { marks, look, levels, gaze, guide, job: currentJob() } })
+    const { marks, look, levels, gaze, guide, paint } = get()
+    tellHost({ type: 'AF_STATE', state: { marks, look, levels, gaze, guide, paint, job: currentJob() } })
   }, 300)
 }
 
 useStore.subscribe((now, before) => {
   if (
     now.node &&
-    (now.marks !== before.marks || now.look !== before.look || now.levels !== before.levels || now.gaze !== before.gaze || now.guide !== before.guide)
+    (now.marks !== before.marks || now.look !== before.look || now.levels !== before.levels || now.gaze !== before.gaze || now.guide !== before.guide || now.paint !== before.paint)
   ) {
     scheduleState()
   }
@@ -493,6 +505,7 @@ function opened_(session: SessionInfo) {
     seed: null,
     showing: 'image',
     gaze: [0, 0],
+    paint: 'mend',
     prompts: { ...get().prompts, prompt: session.prompt, negative: session.negative },
   })
 }

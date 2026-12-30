@@ -6,6 +6,7 @@ export interface NodeState {
   levels?: unknown
   gaze?: unknown
   guide?: unknown
+  paint?: unknown
   job?: unknown
 }
 
