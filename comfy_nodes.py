@@ -119,6 +119,17 @@ class Pass(object):
             self._texts[text] = _encode(self.clip, text)
         return self._texts[text]
 
+    def guide_end(self, end, strength):
+        """The guide's end among the steps this pass runs, as ComfyUI counts it."""
+        try:
+            import comfy.samplers
+            measure = self.model.get_model_object("model_sampling").percent_to_sigma
+            sigmas = comfy.samplers.KSampler(self.model, steps=self.steps, device="cpu", sampler=self.sampler,
+                                             scheduler=self.scheduler, denoise=float(strength)).sigmas
+        except Exception:
+            return P.guide_end(end, strength)
+        return P.guide_end(end, strength, measure, sigmas)
+
     def __call__(self, image, area, prompt, negative, strength, seed, guide=None):
         import nodes
 
@@ -139,7 +150,7 @@ class Pass(object):
             hint = torch.from_numpy(hint.astype(np.float32) / 255.0)[None]
             net = _union(self.control_net, guide.kind) if self.union else self.control_net
             positive, negative_c = nodes.ControlNetApplyAdvanced().apply_controlnet(
-                positive, negative_c, net, hint, guide.weight, 0.0, guide.end, vae=self.vae)
+                positive, negative_c, net, hint, guide.weight, 0.0, self.guide_end(guide.end, strength), vae=self.vae)
         sampled = nodes.common_ksampler(self.model, int(seed), self.steps, self.cfg, self.sampler, self.scheduler,
                                         positive, negative_c, latent, denoise=float(strength))[0]
         painted = self.vae.decode(sampled["samples"])

@@ -282,11 +282,17 @@ def build(rgb, job):
     if bones:
         skin = tuple(int(v) for v in (color or B.hand_color(rgb, bones, mask if mask.any() else None)))
         width = float(np.median([b.width for b in bones]))
-        image = B.draft(rgb, bones, mask if mask.any() else None, color=skin, outline=float(look["outline"]),
+        # The old fingers make room for the new ones; the hand they grow out of stays, and is
+        # only repainted with them, as lightly.
+        palm = mask & B.palm_area(shape, bones)
+        room = (mask & ~palm) if (mask & ~palm).any() else None
+        image = B.draft(rgb, bones, room, color=skin, outline=float(look["outline"]),
                         shading=float(look["shading"]), surface=float(look["surface"]))
-        maps.append(B.strength_map(shape, bones, mask if mask.any() else None, levels_of["drawn"],
-                                   levels_of["erased"]))
-        erased = B.erased_area(shape, bones, mask if mask.any() else None)
+        maps.append(B.strength_map(shape, bones, room, levels_of["drawn"], levels_of["erased"]))
+        level = np.zeros(shape[:2], np.float32)
+        level[palm] = levels_of["drawn"]
+        maps.append(level)
+        erased = B.erased_area(shape, bones, room) & ~palm
     elif mask.any() and not models and not mend:
         # Erase alone: the brushed area is painted over and handed to a background pass.
         image = erase(rgb, mask)

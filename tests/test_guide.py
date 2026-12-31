@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from anatomy_fix import guide as G  # noqa: E402
 from anatomy_fix import job as J  # noqa: E402
+from anatomy_fix import passes  # noqa: E402
 from anatomy_fix import web  # noqa: E402
 from test_core import hand_bones, scene  # noqa: E402
 
@@ -97,6 +98,27 @@ class GuideJobTest(unittest.TestCase):
         self.assertEqual(cleaned["guide"]["weight"], web.LIMITS["guide_weight"][1])
         self.assertEqual(cleaned["guide"]["end"], web.LIMITS["guide_end"][0])
         self.assertNotIn("guide", web.clean_job({"guide": {"kind": "x-ray"}}))
+
+
+class GuideEndTest(unittest.TestCase):
+    """ComfyUI counts a guide's end from pure noise; a pass over a picture starts further on."""
+
+    @staticmethod
+    def measure(percent):
+        return 14.6 * (1.0 - percent) ** 3
+
+    def test_a_guide_acts_on_its_share_of_the_steps_whatever_the_strength(self):
+        for strength in (0.3, 0.5, 0.9, 1.0):
+            start = self.measure(1.0 - strength)
+            sigmas = [start * (1.0 - n / 10.0) for n in range(11)]
+            for end, steps in ((0.6, 6), (0.05, 1), (0.3, 3)):
+                off = self.measure(passes.guide_end(end, strength, self.measure, sigmas))
+                self.assertEqual(sum(1 for sigma in sigmas[:-1] if sigma >= off), steps, (strength, end))
+            self.assertEqual(passes.guide_end(1.0, strength, self.measure, sigmas), 1.0)
+
+    def test_without_the_steps_it_is_counted_from_the_strength(self):
+        self.assertAlmostEqual(passes.guide_end(0.6, 0.5), 0.8)
+        self.assertAlmostEqual(passes.guide_end(0.6, 1.0), 0.6)
 
 
 if __name__ == "__main__":

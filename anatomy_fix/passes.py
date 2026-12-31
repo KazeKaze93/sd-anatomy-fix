@@ -12,12 +12,11 @@ A single pass over everything gives the erased place the full prompt, and with "
 A place only painted over is not erased: it gets a pass with the user's own prompt, over what
 is there. (It was taken for erased once, and a painted hand came back as a wall.)
 """
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
-# Words added to the negative prompt of a background pass.
 # Words added to the negative prompt of a background pass: no hands or people in the place
 # something was erased from, and no bare skin or body shapes either: with nothing in the
 # prompt to follow, a large erased place drew rounded skin-colored blobs.
@@ -178,6 +177,31 @@ def crop(image, area, side=1024, pad=48, blur=6.0, step=8):
     soft = soft_edge(area, blur)[y0:y0 + height, x0:x0 + width]
     mask = cv2.resize(soft, size, interpolation=cv2.INTER_LINEAR)
     return piece, (np.clip(mask, 0, 1) * 255).astype(np.uint8), (x0, y0, width, height)
+
+
+def guide_end(end, strength, percent_to_sigma=None, sigmas=None):
+    # type: (float, float, Any, Any) -> float
+    """Where a guide lets go, as ComfyUI counts it. `end` is the share of the steps this pass
+    runs, as the A1111 family has it; ComfyUI counts from pure noise, and a pass over a picture
+    starts further on: at the strength of 0.5 a guide "until 0.6" was over before the first step.
+    `sigmas`: the noise of each step of this pass, `percent_to_sigma` the model's own measure of
+    it. Without them the share is counted from the strength."""
+    end, strength = min(1.0, max(0.0, float(end))), min(1.0, max(0.0, float(strength)))
+    if end >= 1.0:
+        return 1.0
+    if percent_to_sigma is None or sigmas is None or len(sigmas) < 3:
+        return 1.0 - strength * (1.0 - end)
+    steps = len(sigmas) - 1
+    last = min(steps, max(1, int(round(end * steps))))  # the first step without the guide
+    wanted = (float(sigmas[last - 1]) + float(sigmas[last])) / 2.0
+    low, high = 0.0, 1.0
+    for _ in range(24):  # the noise only falls as the percent grows
+        middle = (low + high) / 2.0
+        if float(percent_to_sigma(middle)) > wanted:
+            low = middle
+        else:
+            high = middle
+    return high
 
 
 def paste(image, result, area, box, blur=6.0):

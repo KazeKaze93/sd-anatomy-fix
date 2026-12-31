@@ -220,6 +220,21 @@ class JobTest(unittest.TestCase):
         self.assertEqual(roles, ["background", "subject"])
         self.assertEqual(built.counting(img)["expected"], 5)
 
+    def test_the_palm_under_new_fingers_is_not_erased(self):
+        # The whole hand is painted over and only fingers are drawn: the palm became the background.
+        img = scene()
+        given = dict(self.job(), mask=[{"points": [[150, 75], [150, 290]], "width": 130}])
+        built = J.build(img, given)
+        self.assertFalse(built.erased[270, 150], "behind the bases of the fingers is the hand")
+        self.assertTrue((built.draft[270, 150] == SKIN).all())
+        self.assertAlmostEqual(float(built.levels[270, 150]), J.LEVELS["drawn"], places=2)
+        self.assertTrue(built.erased[60:140, 90:210].any(), "the old fingers still make room")
+
+    def test_a_limb_has_no_palm(self):
+        limb = B.Bone([[150, 280], [150, 180], [220, 120]], 30, preset="limb")
+        self.assertFalse(B.palm_area((320, 300), [limb]).any())
+        self.assertTrue(B.palm_area((320, 300), [B.Bone([[150, 200], [150, 100]], 20)])[230, 150])
+
     def test_build_erase_only(self):
         img = scene()
         built = J.build(img, {"mask": [{"points": [[150, 250]], "width": 40}]})
