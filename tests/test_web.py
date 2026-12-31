@@ -174,6 +174,23 @@ class WebTest(unittest.TestCase):
         self.assertIn('src="/base/assets/index.js?v=', html)
 
 
+class PageFilesTest(unittest.TestCase):
+    def test_the_page_finds_its_files_wherever_the_extensions_lie(self):
+        import tempfile
+        before = os.getcwd()
+        away = tempfile.mkdtemp()
+        try:
+            os.chdir(away)  # the host's folder; the extension lies in another, as with --data-dir
+            whole = web.ui_html()
+            self.assertIn("/file=%s/ui/dist/assets/index.js" % web.BASE_DIR.replace(os.sep, "/").replace(" ", "%20"), whole)
+            inside = os.path.join(away, "extensions", web.EXTENSION, "ui", "dist")
+            os.makedirs(inside)
+            open(os.path.join(inside, "index.html"), "w").close()
+            self.assertIn('"/file=extensions/%s/ui/dist/assets/index.js' % web.EXTENSION, web.ui_html())
+        finally:
+            os.chdir(before)
+
+
 class SettingsTest(unittest.TestCase):
     def test_the_strength_of_erasing_kept_as_the_old_default_gives_way(self):
         import json
@@ -186,6 +203,16 @@ class SettingsTest(unittest.TestCase):
                 with open(web.SETTINGS_FILE, "w") as handle:
                     json.dump({"levels": levels}, handle)
                 self.assertEqual(web.load_settings()["levels"], dict(J.LEVELS, **kept))
+
+            class Filled(web.Host):
+                def filler(self):
+                    return lambda image, hidden: image
+
+            for host, levels, behind in ((web.Host(), {"drawn": 0.4}, 0.6), (Filled(), {"drawn": 0.4}, 0.45),
+                                         (Filled(), {"behind": 0.7}, 0.7)):
+                with open(web.SETTINGS_FILE, "w") as handle:
+                    json.dump({"levels": levels}, handle)
+                self.assertEqual(web.load_settings(web.levels_for(host))["levels"]["behind"], behind)
         finally:
             web.SETTINGS_FILE = before
 

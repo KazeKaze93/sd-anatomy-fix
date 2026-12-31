@@ -89,6 +89,20 @@ class ModelJobTest(unittest.TestCase):
         built = J.build(img, job)
         self.assertEqual([p.role for p in built.plan()], ["background", "subject"])
 
+    def test_the_background_pass_works_at_its_own_strength(self):
+        # A whole old hand painted over left a flat blot behind the new one: the room around a drawn part had
+        # the low strength of taking a thing away, and what reached it came from the soft edge of the part.
+        img = self.picture()
+        mask = [{"points": [[60, 150], [240, 150]], "width": 150}]
+        finger = {"points": [[150, 250], [150, 120]], "width": 20}
+        for part in ({"models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}, {"bones": [finger]},
+                     {"donors": [{"source": [[20, 20], [60, 20], [60, 60]], "from": [[20, 60], [60, 20]],
+                                  "to": [[140, 170], [170, 140]]}]}):
+            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.6)
+            part["levels"] = {"behind": 0.35, "drawn": 0.8}
+            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.35)
+        self.assertEqual(J.build(img, {"mask": mask, "paint": "erase"}).plan()[0].strength, 0.3)
+
     def test_guides_offered(self):
         self.assertEqual(G.available(models=[hand()]), ["depth", "skeleton", "outline"])
         foot = M.hand_from_dict({"kind": "foot", "line": LINE})
