@@ -191,14 +191,14 @@ class PageFilesTest(unittest.TestCase):
 
 
 class SettingsTest(unittest.TestCase):
-    def test_the_strength_of_erasing_kept_as_the_old_default_gives_way(self):
+    def test_the_strength_of_erasing_kept_by_an_old_version_gives_way(self):
         import json
         import tempfile
         before = web.SETTINGS_FILE
         web.SETTINGS_FILE = os.path.join(tempfile.mkdtemp(), "settings.json")
         try:
-            for levels, kept in (({"erased": 0.9, "drawn": 0.4}, {"drawn": 0.4}), ({"erased": 0.8}, {"erased": 0.8}),
-                                 ({"erased": 0.9, "mended": 0.75}, {"erased": 0.9, "mended": 0.75})):
+            for levels, kept in (({"erased": 0.9, "drawn": 0.4}, {"drawn": 0.4}), ({"erased": 0.8}, {}), ({"erased": 1.0}, {}),
+                                 ({"erased": 1.0, "mended": 0.75}, {"erased": 1.0, "mended": 0.75})):
                 with open(web.SETTINGS_FILE, "w") as handle:
                     json.dump({"levels": levels}, handle)
                 self.assertEqual(web.load_settings()["levels"], dict(J.LEVELS, **kept))

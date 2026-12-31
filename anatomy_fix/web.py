@@ -217,8 +217,9 @@ def load_settings():
         data = {}
     data = data if isinstance(data, dict) else {}
     levels = data.get("levels")
-    if isinstance(levels, dict) and "mended" not in levels and levels.get("erased") == 0.9:
-        levels = dict((key, value) for key, value in levels.items() if key != "erased")  # the default before 0.3.0
+    if isinstance(levels, dict) and "mended" not in levels:
+        # Saved before 0.3.0: chosen for another way of erasing ("Large area: erase fully" kept 1.0).
+        levels = dict((key, value) for key, value in levels.items() if key != "erased")
     job = clean_job({"look": data.get("look"), "levels": levels})
     job["look"].pop("color", None)  # a color belongs to one picture, not to the user's habits
     model = clean_model(data.get("model"))
