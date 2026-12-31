@@ -102,5 +102,26 @@ class ModelJobTest(unittest.TestCase):
         self.assertEqual(job["models"][0]["yaw"], 80.0)
 
 
+def tips(kind, thumb, spread):
+    """The tips across the line, from the thumb's side to the little finger's."""
+    model = M.Model(kind, [[300, 500], [300, 100]], thumb, None, spread)
+    ends = {}
+    for _a, b, _ra, _rb, part in model.parts():
+        if part.startswith("finger") or part.startswith("toe"):
+            ends[part] = b[0]
+    side = 1.0 if thumb == "left" else -1.0
+    return [side * ends[name] for name in sorted(ends)]
+
+
+class SpreadTest(unittest.TestCase):
+    def test_spread_opens_the_fingers_and_the_toes(self):
+        for kind in ("hand", "foot"):
+            for thumb in ("left", "right"):
+                closed, usual, wide = (tips(kind, thumb, spread) for spread in (0.0, 1.0, 1.8))
+                for before, after in ((closed, usual), (usual, wide)):
+                    self.assertTrue(np.all(np.diff(after) > np.diff(before)), "%s, thumb %s: every gap grows" % (kind, thumb))
+                self.assertTrue(np.all(np.diff(wide) > 0), "no finger crosses another")
+
+
 if __name__ == "__main__":
     unittest.main()
