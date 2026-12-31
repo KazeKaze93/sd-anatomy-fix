@@ -121,5 +121,37 @@ class GuideEndTest(unittest.TestCase):
         self.assertAlmostEqual(passes.guide_end(0.6, 1.0), 0.6)
 
 
+class WebUIGuideEndTest(unittest.TestCase):
+    """Forge and reForge count a guide's end from pure noise too: the script hands them the end
+    among the steps of the pass."""
+
+    def test_the_guide_lasts_its_share_of_the_pass(self):
+        import ast
+        from types import SimpleNamespace as Bag
+        from anatomy_fix import passes
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "anatomy_fix_script.py")
+        with open(path, encoding="utf-8") as file:
+            tree = ast.parse(file.read())
+        body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "guide_end"]
+        common = Bag(setup_img2img_steps=lambda p: (p.steps, int(p.denoising_strength * p.steps)))
+        names = {"P": passes, "sd_samplers_common": common}
+        exec(compile(ast.Module(body=body, type_ignores=[]), path, "exec"), names)
+
+        def measure(percent):  # noise falling faster than the steps
+            return 14.6 * (1.0 - percent) ** 2
+
+        steps = 20
+        sigmas = [14.6 * (1.0 - n / steps) ** 7 for n in range(steps + 1)]
+        unet = Bag(get_model_object=lambda name: Bag(percent_to_sigma=measure))
+        p = Bag(denoising_strength=0.5, steps=steps, sd_model=Bag(forge_objects=Bag(unet=unet)),
+                sampler=Bag(get_sigmas=lambda p, steps: sigmas))
+        ran = sigmas[steps - 10 - 1:-1]  # the steps this pass runs
+        self.assertEqual([sigma for sigma in ran if sigma > measure(0.6)], [], "handed over as it was, it never acts")
+        acts = [sigma for sigma in ran if sigma > measure(names["guide_end"](p, 0.6))]
+        self.assertEqual(len(acts), round(0.6 * len(ran)))
+        # A host that cannot say its noise: counted from the strength.
+        self.assertAlmostEqual(names["guide_end"](Bag(denoising_strength=0.5), 0.6), 0.8)
+
+
 if __name__ == "__main__":
     unittest.main()

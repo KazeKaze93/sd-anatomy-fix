@@ -14,6 +14,7 @@ from PIL import Image, PngImagePlugin
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from anatomy_fix import job as J  # noqa: E402
 from anatomy_fix import web  # noqa: E402
 from test_core import hand_bones, scene  # noqa: E402
 
@@ -171,6 +172,22 @@ class WebTest(unittest.TestCase):
             self.skipTest("the editor is not built")
         html = web.ui_html("/base")
         self.assertIn('src="/base/assets/index.js?v=', html)
+
+
+class SettingsTest(unittest.TestCase):
+    def test_the_strength_of_erasing_kept_as_the_old_default_gives_way(self):
+        import json
+        import tempfile
+        before = web.SETTINGS_FILE
+        web.SETTINGS_FILE = os.path.join(tempfile.mkdtemp(), "settings.json")
+        try:
+            for levels, kept in (({"erased": 0.9, "drawn": 0.4}, {"drawn": 0.4}), ({"erased": 0.8}, {"erased": 0.8}),
+                                 ({"erased": 0.9, "mended": 0.75}, {"erased": 0.9, "mended": 0.75})):
+                with open(web.SETTINGS_FILE, "w") as handle:
+                    json.dump({"levels": levels}, handle)
+                self.assertEqual(web.load_settings()["levels"], dict(J.LEVELS, **kept))
+        finally:
+            web.SETTINGS_FILE = before
 
 
 if __name__ == "__main__":

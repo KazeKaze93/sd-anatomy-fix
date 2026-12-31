@@ -212,7 +212,10 @@ def load_settings():
     except (IOError, OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
-    job = clean_job({"look": data.get("look"), "levels": data.get("levels")})
+    levels = data.get("levels")
+    if isinstance(levels, dict) and "mended" not in levels and levels.get("erased") == 0.9:
+        levels = dict((key, value) for key, value in levels.items() if key != "erased")  # the default before 0.3.0
+    job = clean_job({"look": data.get("look"), "levels": levels})
     job["look"].pop("color", None)  # a color belongs to one picture, not to the user's habits
     model = clean_model(data.get("model"))
     for key in ("prompt", "negative"):
