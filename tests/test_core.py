@@ -217,7 +217,7 @@ class JobTest(unittest.TestCase):
         built = J.build(img, self.job())
         self.assertEqual(built.draft.shape, img.shape)
         roles = [p.role for p in built.plan()]
-        self.assertEqual(roles, ["background", "subject"])
+        self.assertEqual(roles, ["whole"])
         self.assertEqual(built.counting(img)["expected"], 5)
 
     def test_the_palm_under_new_fingers_is_not_erased(self):
@@ -227,7 +227,7 @@ class JobTest(unittest.TestCase):
         built = J.build(img, given)
         self.assertFalse(built.erased[270, 150], "behind the bases of the fingers is the hand")
         self.assertTrue((built.draft[270, 150] == SKIN).all())
-        self.assertAlmostEqual(float(built.levels[270, 150]), J.LEVELS["drawn"], places=2)
+        self.assertAlmostEqual(float(built.levels[270, 150]), J.LEVELS["behind"], places=2)
         self.assertTrue(built.erased[60:140, 90:210].any(), "the old fingers still make room")
 
     def test_a_limb_has_no_palm(self):
@@ -269,9 +269,25 @@ class JobTest(unittest.TestCase):
             self.assertEqual([one[:2] for one in seen], [("background", "wall")])
             self.assertIn("fingers", seen[0][2])
 
-    def test_under_a_figure_the_paint_still_makes_room(self):
-        _, seen = self.passes_of(dict(self.job(), paint="mend"))
-        self.assertEqual([one[0] for one in seen], ["background", "subject"])
+    def test_a_figure_and_what_is_behind_it_are_painted_together(self):
+        # In two passes the room around a drawn hand came out as a blot or a thing of its own shape.
+        built, seen = self.passes_of(dict(self.job(), paint="mend"))
+        self.assertEqual(seen, [("whole", "hand, five fingers, wall", "lowres", 0.6)])
+        self.assertTrue(built.erased.any(), "the old fingers are painted over first")
+        self.assertTrue(built.plan()[0].area[built.erased].all())
+        self.assertGreater(int(built.plan()[0].area.sum()), int(built.erased.sum()), "and the new ones are in it")
+        no_paint = dict((k, v) for k, v in self.job().items() if k != "mask")
+        _, seen = self.passes_of(no_paint)
+        self.assertEqual([(one[0], one[1], one[3]) for one in seen], [("subject", "hand, five fingers", 0.5)])
+
+    def test_an_eye_beside_a_figure_keeps_its_own_strength(self):
+        eye = {"inner": [120, 200], "outer": [180, 200], "iris": [150, 200], "radius": 10}
+        built, seen = self.passes_of(dict(self.job(), eyes=[eye], levels={"eye": 0.3}))
+        self.assertEqual([one[0] for one in seen], ["whole", "subject"])
+        self.assertFalse(built.plan()[0].area[200, 150])
+        self.assertTrue(built.plan()[1].area[200, 150])
+
+    def test_around_a_copy_the_paint_still_makes_room(self):
         copy = {"source": [[100, 100], [130, 100], [130, 130]], "from": [[100, 100], [130, 130]],
                 "to": [[200, 200], [230, 230]]}
         _, seen = self.passes_of({"paint": "mend", "donors": [copy],
@@ -312,8 +328,7 @@ class JobTest(unittest.TestCase):
         variants = J.run(img, built, inpaint, count=2, seed=7, prompt="hand", background="sky", negative="bad")
         self.assertEqual([v.seed for v in variants], [8, 7])
         self.assertEqual(variants[0].tips, 5)
-        self.assertEqual(calls[0][:2], ("sky", "bad, hand, hands, fingers, arm, person, face, skin, body, nude, nsfw"))
-        self.assertEqual(calls[1][0], "hand")
+        self.assertEqual(calls[0][:2], ("hand, sky", "bad"))
 
 
 class HostFillTest(unittest.TestCase):

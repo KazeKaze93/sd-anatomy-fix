@@ -82,26 +82,27 @@ class ModelJobTest(unittest.TestCase):
         self.assertEqual(plan[0].guide.kind, "skeleton")
         self.assertIsNone(built.counting(img))
 
-    def test_with_a_mask_the_rest_is_erased(self):
+    def test_with_a_mask_the_hand_and_the_rest_are_one_pass(self):
         img = self.picture()
         job = {"mask": [{"points": [[60, 150], [240, 150]], "width": 150}],
                "models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}
         built = J.build(img, job)
-        self.assertEqual([p.role for p in built.plan()], ["background", "subject"])
+        self.assertEqual([p.role for p in built.plan()], ["whole"])
+        self.assertTrue(built.erased.any())
 
-    def test_the_background_pass_works_at_its_own_strength(self):
+    def test_the_place_around_a_figure_has_a_strength_of_its_own(self):
         # A whole old hand painted over left a flat blot behind the new one: the room around a drawn part had
         # the low strength of taking a thing away, and what reached it came from the soft edge of the part.
         img = self.picture()
         mask = [{"points": [[60, 150], [240, 150]], "width": 150}]
         finger = {"points": [[150, 250], [150, 120]], "width": 20}
-        for part in ({"models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}, {"bones": [finger]},
-                     {"donors": [{"source": [[20, 20], [60, 20], [60, 60]], "from": [[20, 60], [60, 20]],
-                                  "to": [[140, 170], [170, 140]]}]}):
-            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.45)
+        for part in ({"models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}, {"bones": [finger]}):
+            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.6)
             part["levels"] = {"behind": 0.35, "drawn": 0.8}
             self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.35)
-        self.assertEqual(J.build(img, {"mask": mask, "paint": "erase"}).plan()[0].strength, 0.3)
+        copy = {"source": [[20, 20], [60, 20], [60, 60]], "from": [[20, 60], [60, 20]], "to": [[140, 170], [170, 140]]}
+        for given in ({"donors": [copy]}, {"paint": "erase"}):
+            self.assertEqual(J.build(img, dict(given, mask=mask, levels={"copy": 0.8})).plan()[0].strength, 0.3)
 
     def test_the_skin_is_taken_from_under_the_paint_when_the_wrist_is_painted_over_too(self):
         # Beside the paint lie the sleeve and the background: the hand came out in their color.
