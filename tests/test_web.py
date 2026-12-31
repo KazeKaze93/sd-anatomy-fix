@@ -85,7 +85,7 @@ class WebTest(unittest.TestCase):
         payload = self.open()
         status, answer = web.answer_draft({"session": payload["session"], "job": job()})
         self.assertEqual(status, 200)
-        self.assertEqual([p["role"] for p in answer["plan"]], ["background", "subject"])
+        self.assertEqual([p["role"] for p in answer["plan"]], ["whole"])
         self.assertEqual(answer["expected"], 5)
         session = web.get_session(payload["session"])
         for which in ("image", "draft", "levels", "result"):
@@ -115,10 +115,9 @@ class WebTest(unittest.TestCase):
         self.assertEqual(state["made"], 3)
         self.assertEqual(sorted(v["seed"] for v in state["variants"]), [10, 11, 12])
         self.assertTrue(all(v["tips"] is not None for v in state["variants"]))
-        # Two passes a variant: the background first, with its own prompt.
-        self.assertEqual(len(host.calls), 6)
-        self.assertEqual(host.calls[0][0], "sky")
-        self.assertEqual(host.calls[1][0], "a girl waving")
+        # One pass a variant, with both prompts: the drawn fingers and what is behind them.
+        self.assertEqual(len(host.calls), 3)
+        self.assertEqual(host.calls[0][0], "a girl waving, sky")
         self.assertEqual(host.calls[0][3], 12)
 
         seed = state["variants"][0]["seed"]
@@ -172,6 +171,23 @@ class WebTest(unittest.TestCase):
             self.skipTest("the editor is not built")
         html = web.ui_html("/base")
         self.assertIn('src="/base/assets/index.js?v=', html)
+
+
+class PageFilesTest(unittest.TestCase):
+    def test_the_page_finds_its_files_wherever_the_extensions_lie(self):
+        import tempfile
+        before = os.getcwd()
+        away = tempfile.mkdtemp()
+        try:
+            os.chdir(away)  # the host's folder; the extension lies in another, as with --data-dir
+            whole = web.ui_html()
+            self.assertIn("/file=%s/ui/dist/assets/index.js" % web.BASE_DIR.replace(os.sep, "/").replace(" ", "%20"), whole)
+            inside = os.path.join(away, "extensions", web.EXTENSION, "ui", "dist")
+            os.makedirs(inside)
+            open(os.path.join(inside, "index.html"), "w").close()
+            self.assertIn('"/file=extensions/%s/ui/dist/assets/index.js' % web.EXTENSION, web.ui_html())
+        finally:
+            os.chdir(before)
 
 
 class SettingsTest(unittest.TestCase):

@@ -8,7 +8,7 @@ import type { Paint, PlannedPass, Preset } from '@/types'
 
 const pct = (value: number) => `${Math.round(value * 100)}%`
 
-const PASS_NAMES: Record<PlannedPass['role'], string> = { background: 'Erase into the background', mend: 'Mend what is there', subject: 'Blend in what is drawn' }
+const PASS_NAMES: Record<PlannedPass['role'], string> = { background: 'Erase into the background', whole: 'Paint the drawn part and what is behind it', mend: 'Mend what is there', subject: 'Blend in what is drawn' }
 
 /** What the mask does. Under bones, a 3D hand or a copy it always makes room for them. */
 function PaintField() {
@@ -294,7 +294,7 @@ function RunSection() {
   const busy = useStore((s) => s.busy)
   const limits = options?.limits ?? {}
   const running = !!run?.run && !run.done
-  const hasBackground = draft?.plan.some((p) => p.role === 'background')
+  const hasBackground = draft?.plan.some((p) => p.role === 'background' || p.role === 'whole')
   // The button says what will be done with the marks there are.
   const roles = new Set(draft?.plan.map((p) => p.role))
   const verb = roles.size !== 1 ? 'Run' : roles.has('background') ? 'Erase' : roles.has('mend') ? 'Mend' : 'Run'
@@ -326,8 +326,8 @@ function RunSection() {
       <Field label="Prompt">
         <Textarea value={prompts.prompt} onChange={(e) => setPrompts({ prompt: e.target.value })} rows={3} />
       </Field>
-      <Field label="Background" hint="What lies behind the erased place, and nothing else: sky, a wall, a sleeve. Name it, above all for a large area. Empty: a plain background prompt; hands, people and bare skin are kept out either way.">
-        <Input value={prompts.background} placeholder={hasBackground ? 'e.g. sky, clouds' : 'used when something is erased'} onChange={(e) => setPrompts({ background: e.target.value })} />
+      <Field label="Background" hint="What lies behind the drawn part or the erased place: sky, a wall, a sleeve. Name it, above all for a large area. Only erasing: hands, people and bare skin are kept out.">
+        <Input value={prompts.background} placeholder={hasBackground ? 'e.g. sky, clouds' : 'used when a place is painted over'} onChange={(e) => setPrompts({ background: e.target.value })} />
       </Field>
       <Field label="Negative">
         <Textarea value={prompts.negative} onChange={(e) => setPrompts({ negative: e.target.value })} rows={2} />
@@ -470,9 +470,10 @@ function LookSection() {
         <SliderField label="Lashes" hint="Width of the lash line of a drawn eye, in iris radii. 0 for none." value={look.lash} min={0} max={0.6} step={0.02} format={(v) => (v ? v.toFixed(2) : 'none')} onChange={(lash) => setLook({ lash })} />
       </Section>
       <Section title="Strength" defaultOpen={false}>
-        <SliderField label="Drawn fingers" hint="Low keeps the count and place you drew; high lets the model redraw more." value={levels.drawn} min={0.1} max={0.9} step={0.05} format={pct} onChange={(drawn) => setLevels({ drawn })} />
+        <SliderField label="Drawn fingers" hint="Where nothing is painted over. Low keeps the count and place you drew; high lets the model redraw more." value={levels.drawn} min={0.1} max={0.9} step={0.05} format={pct} onChange={(drawn) => setLevels({ drawn })} />
         <SliderField label="Mended place" hint="Around 75% the hand keeps its pose. Lower leaves the mistake, near 100% the model paints something else." value={levels.mended} min={0.1} max={1} step={0.05} format={pct} onChange={(mended) => setLevels({ mended })} />
         <SliderField label="Erased place" hint="Higher hides more of what was erased, but the model may draw something of its own there." value={levels.erased} min={0.3} max={1} step={0.05} format={pct} onChange={(erased) => setLevels({ erased })} />
+        <SliderField label="Drawn over a painted place" hint="Bones or a 3D hand over a place painted with Mask: the part and what is behind it are painted together. Lower keeps the drawn shape but may leave a blot around it; higher paints a better background but may move the hand or add a finger." value={levels.behind} min={0.3} max={1} step={0.05} format={pct} onChange={(behind) => setLevels({ behind })} />
         <SliderField label="Split" value={levels.split} min={0.1} max={0.9} step={0.05} format={pct} onChange={(split) => setLevels({ split })} />
         <SliderField label="Copy" value={levels.copy} min={0.1} max={0.9} step={0.05} format={pct} onChange={(copy) => setLevels({ copy })} />
         <SliderField label="Eyes" hint="Low keeps the drawn eye's shape and gaze." value={levels.eye} min={0.1} max={0.9} step={0.05} format={pct} onChange={(eye) => setLevels({ eye })} />

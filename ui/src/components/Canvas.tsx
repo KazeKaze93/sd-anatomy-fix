@@ -12,7 +12,9 @@ import {
   type Marks,
 } from '@/store'
 import { eyeFrom, lids, radiusHandle } from '@/eyes'
+import { isResult, marksShown } from '@/showing'
 import { POSES } from '@/store'
+import { round, simplify } from '@/strokes'
 import type { DonorItem, EyeItem, Line, MouthItem, Point } from '@/types'
 
 interface View {
@@ -49,29 +51,6 @@ function capture(element: HTMLElement | null, pointerId: number) {
 }
 
 const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
-const round = (p: Point): Point => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]
-
-/** A dragged path cut down to the points that carry its shape: its ends, and a bend
- * point where it leaves the straight line by more than `tolerance`. */
-export function simplify(points: Point[], tolerance: number): Point[] {
-  if (points.length <= 2) return points.map(round)
-  const [a, b] = [points[0], points[points.length - 1]]
-  const length = Math.max(dist(a, b), 1e-6)
-  let far = 0
-  let at = -1
-  for (let i = 1; i < points.length - 1; i++) {
-    const p = points[i]
-    const d = Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / length
-    if (d > far) {
-      far = d
-      at = i
-    }
-  }
-  if (far <= tolerance || at < 0) return [round(a), round(b)]
-  const left = simplify(points.slice(0, at + 1), tolerance)
-  const right = simplify(points.slice(at), tolerance)
-  return [...left.slice(0, -1), ...right]
-}
 
 /** A stroke cut to three points: its ends and the joint between them, where it bends most,
  * or its middle when it runs straight. */
@@ -229,6 +208,9 @@ export function Canvas() {
   const draft = useStore((s) => s.draft)
   const seed = useStore((s) => s.seed)
 
+  // Nothing is drawn on a variant: its marks are not on show, so a drag moves the view.
+  const judged = showing === 'variant' && seed !== null
+
   const box = useRef<HTMLDivElement>(null)
   const [frame, setFrame] = useState({ width: 0, height: 0 })
   const [zoom, setZoom] = useState<View | null>(null)
@@ -320,7 +302,7 @@ export function Canvas() {
   const onPointerDown = (event: React.PointerEvent) => {
     if (!session) return
     capture(box.current, event.pointerId)
-    const panning = event.button === 1 || (event.button === 0 && (space || tool === 'move'))
+    const panning = event.button === 1 || (event.button === 0 && (space || tool === 'move' || judged))
     if (panning) {
       if (tool === 'move' && event.button === 0) useStore.setState({ selected: null })
       gesture.current = { kind: 'pan', x: event.clientX, y: event.clientY, view }
@@ -419,7 +401,7 @@ export function Canvas() {
   }
 
   const which =
-    showing === 'variant' && seed !== null
+    judged
       ? (`variant-${seed}` as const)
       : showing === 'draft' && draft
         ? 'draft'
@@ -432,14 +414,14 @@ export function Canvas() {
   const src = api.imageUrl(session.session, which, version)
   const handle = 7 / view.scale
   const thin = 1.5 / view.scale
-  const cursor = space || gesture.current?.kind === 'pan' ? 'grab' : tool === 'move' ? 'default' : 'crosshair'
-  const showMarks = !hideMarks && which !== 'levels' && which !== 'guide'
+  const cursor = space || judged || gesture.current?.kind === 'pan' ? 'grab' : tool === 'move' ? 'default' : 'crosshair'
+  const showMarks = marksShown(which, hideMarks)
 
   return (
     <div
       ref={box}
       className="relative flex-1 select-none overflow-hidden bg-canvas"
-      style={{ cursor: tool === 'mask' && !space ? 'none' : cursor, touchAction: 'none' }}
+      style={{ cursor: tool === 'mask' && !space && !judged ? 'none' : cursor, touchAction: 'none' }}
       onWheel={onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -603,7 +585,7 @@ export function Canvas() {
       </svg>
 
       <div className="pointer-events-none absolute bottom-2 left-3 rounded bg-background/80 px-2 py-1 text-xs text-muted-foreground">
-        {hint(tool, marks, true)}
+        {isResult(which) ? 'The result, without the marks. Take a tool to go on drawing, or open Draft.' : hint(tool, marks, true)}
       </div>
       <div className="absolute bottom-2 right-3 flex gap-1">
         <button className="rounded bg-background/80 px-2 py-0.5 text-xs" onClick={() => zoomAt(1 / 1.25, frame.width / 2, frame.height / 2)}>−</button>

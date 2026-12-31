@@ -68,14 +68,13 @@ class RenderTest(unittest.TestCase):
 
 
 class GuideJobTest(unittest.TestCase):
-    def test_the_guide_goes_to_the_subject_pass_only(self):
+    def test_the_guide_goes_to_the_pass_with_the_hand_in_it(self):
         built = J.build(scene(), job("depth"))
         plan = built.plan()
-        self.assertEqual([p.role for p in plan], ["background", "subject"])
-        self.assertIsNone(plan[0].guide)
-        self.assertEqual(plan[1].guide.kind, "depth")
-        self.assertAlmostEqual(plan[1].guide.weight, 0.7)
-        self.assertEqual(plan[1].guide.model, "union_promax")
+        self.assertEqual([p.role for p in plan], ["whole"])
+        self.assertEqual(plan[0].guide.kind, "depth")
+        self.assertAlmostEqual(plan[0].guide.weight, 0.7)
+        self.assertEqual(plan[0].guide.model, "union_promax")
 
     def test_run_hands_the_guide_to_the_host(self):
         img = scene()
@@ -87,7 +86,7 @@ class GuideJobTest(unittest.TestCase):
             return image
 
         J.run(img, built, inpaint, count=1, seed=1)
-        self.assertEqual(seen, [None, "skeleton"])
+        self.assertEqual(seen, ["skeleton"])
 
     def test_no_guide_without_a_kind(self):
         built = J.build(scene(), dict(job("depth"), guide=None))

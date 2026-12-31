@@ -217,7 +217,7 @@ class JobTest(unittest.TestCase):
         built = J.build(img, self.job())
         self.assertEqual(built.draft.shape, img.shape)
         roles = [p.role for p in built.plan()]
-        self.assertEqual(roles, ["background", "subject"])
+        self.assertEqual(roles, ["whole"])
         self.assertEqual(built.counting(img)["expected"], 5)
 
     def test_the_palm_under_new_fingers_is_not_erased(self):
@@ -227,7 +227,7 @@ class JobTest(unittest.TestCase):
         built = J.build(img, given)
         self.assertFalse(built.erased[270, 150], "behind the bases of the fingers is the hand")
         self.assertTrue((built.draft[270, 150] == SKIN).all())
-        self.assertAlmostEqual(float(built.levels[270, 150]), J.LEVELS["drawn"], places=2)
+        self.assertAlmostEqual(float(built.levels[270, 150]), J.LEVELS["behind"], places=2)
         self.assertTrue(built.erased[60:140, 90:210].any(), "the old fingers still make room")
 
     def test_a_limb_has_no_palm(self):
@@ -269,9 +269,25 @@ class JobTest(unittest.TestCase):
             self.assertEqual([one[:2] for one in seen], [("background", "wall")])
             self.assertIn("fingers", seen[0][2])
 
-    def test_under_a_figure_the_paint_still_makes_room(self):
-        _, seen = self.passes_of(dict(self.job(), paint="mend"))
-        self.assertEqual([one[0] for one in seen], ["background", "subject"])
+    def test_a_figure_and_what_is_behind_it_are_painted_together(self):
+        # In two passes the room around a drawn hand came out as a blot or a thing of its own shape.
+        built, seen = self.passes_of(dict(self.job(), paint="mend"))
+        self.assertEqual(seen, [("whole", "hand, five fingers, wall", "lowres", 0.6)])
+        self.assertTrue(built.erased.any(), "the old fingers are painted over first")
+        self.assertTrue(built.plan()[0].area[built.erased].all())
+        self.assertGreater(int(built.plan()[0].area.sum()), int(built.erased.sum()), "and the new ones are in it")
+        no_paint = dict((k, v) for k, v in self.job().items() if k != "mask")
+        _, seen = self.passes_of(no_paint)
+        self.assertEqual([(one[0], one[1], one[3]) for one in seen], [("subject", "hand, five fingers", 0.5)])
+
+    def test_an_eye_beside_a_figure_keeps_its_own_strength(self):
+        eye = {"inner": [120, 200], "outer": [180, 200], "iris": [150, 200], "radius": 10}
+        built, seen = self.passes_of(dict(self.job(), eyes=[eye], levels={"eye": 0.3}))
+        self.assertEqual([one[0] for one in seen], ["whole", "subject"])
+        self.assertFalse(built.plan()[0].area[200, 150])
+        self.assertTrue(built.plan()[1].area[200, 150])
+
+    def test_around_a_copy_the_paint_still_makes_room(self):
         copy = {"source": [[100, 100], [130, 100], [130, 130]], "from": [[100, 100], [130, 130]],
                 "to": [[200, 200], [230, 230]]}
         _, seen = self.passes_of({"paint": "mend", "donors": [copy],
@@ -312,8 +328,7 @@ class JobTest(unittest.TestCase):
         variants = J.run(img, built, inpaint, count=2, seed=7, prompt="hand", background="sky", negative="bad")
         self.assertEqual([v.seed for v in variants], [8, 7])
         self.assertEqual(variants[0].tips, 5)
-        self.assertEqual(calls[0][:2], ("sky", "bad, hand, hands, fingers, arm, person, face, skin, body, nude, nsfw"))
-        self.assertEqual(calls[1][0], "hand")
+        self.assertEqual(calls[0][:2], ("hand, sky", "bad"))
 
 
 class HostFillTest(unittest.TestCase):
@@ -366,6 +381,51 @@ class HostFillTest(unittest.TestCase):
         self.assertIsNone(session.run.error)
         self.assertEqual(tuple(got[0][40, 45]), (7, 7, 7))
         self.assertNotEqual(tuple(session.built.draft[40, 45]), (7, 7, 7), "the draft shown while painting stays quick")
+
+    def test_a_host_without_one_gets_pieces_of_the_picture(self):
+        # A smooth fill over leaves or bricks is a blot, and the model made a thing of that shape out of it.
+        import time
+        from PIL import Image
+        from anatomy_fix import web
+
+        rng = np.random.default_rng(3)
+        leaves = cv2.resize(rng.integers(60, 200, (75, 75, 3), np.uint8), (300, 300), interpolation=cv2.INTER_NEAREST)
+        got = []
+
+        class Host(web.Host):
+            def can_inpaint(self):
+                return True
+
+            def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
+                got.append(image.copy())
+                return image
+
+        session = web.new_session(Image.fromarray(leaves))
+        job = {"mask": [{"points": [[120, 150], [180, 150]], "width": 80}], "paint": "erase"}
+        self.assertEqual(web.answer_run({"session": session.id, "job": job, "model": {"count": 1}}, Host())[0], 200)
+        end = time.time() + 30
+        while not session.run.done and time.time() < end:
+            time.sleep(0.01)
+        self.assertIsNone(session.run.error)
+        inside = (slice(130, 170), slice(110, 190))
+        self.assertLess(session.built.draft[inside].std(), 0.4 * leaves[inside].std(), "the quick fill is smooth")
+        self.assertGreater(got[0][inside].std(), 0.7 * leaves[inside].std(), "a run fills with what the surroundings look like")
+        outside = np.ones((300, 300), bool)
+        outside[100:200, 70:230] = False
+        self.assertTrue((got[0][outside] == leaves[outside]).all())
+
+    def test_the_patch_fill_takes_any_hole(self):
+        from anatomy_fix.patch import patch_fill
+        rgb = np.random.default_rng(1).integers(0, 255, (90, 120, 3), np.uint8)
+        for box in ((0, 90, 0, 120), (0, 30, 0, 40), (44, 46, 50, 52), (0, 90, 30, 60), (3, 87, 3, 117)):
+            hole = np.zeros((90, 120), bool)
+            hole[box[0]:box[1], box[2]:box[3]] = True
+            out = patch_fill(rgb, hole)
+            self.assertEqual((out.shape, out.dtype), (rgb.shape, rgb.dtype))
+            self.assertTrue((out[~hole] == rgb[~hole]).all())
+        self.assertTrue((patch_fill(rgb, np.zeros((90, 120), bool)) == rgb).all())
+        one = patch_fill(rgb, hole)
+        self.assertTrue((one == patch_fill(rgb, hole)).all(), "the same each time")
 
 
 if __name__ == "__main__":

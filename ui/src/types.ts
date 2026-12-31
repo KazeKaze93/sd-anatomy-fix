@@ -105,6 +105,7 @@ export interface Look {
 export interface Levels {
   drawn: number
   erased: number
+  behind: number
   mended: number
   split: number
   copy: number
@@ -182,7 +183,7 @@ export interface SessionInfo {
 }
 
 export interface PlannedPass {
-  role: 'background' | 'mend' | 'subject'
+  role: 'background' | 'whole' | 'mend' | 'subject'
   strength: number
   pixels: number
 }

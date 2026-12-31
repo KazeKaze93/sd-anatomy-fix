@@ -19,6 +19,8 @@ from PIL import Image
 from .anatomy_fix import job as J
 from .anatomy_fix import passes as P
 from .anatomy_fix import web
+from .anatomy_fix.erase import filling
+from .anatomy_fix.patch import patch_fill
 
 # What the guide kinds are to a union ControlNet (comfy/cldm/control_types.py).
 UNION_TYPES = {"depth": "depth", "skeleton": "openpose", "outline": "canny/lineart/anime_lineart/mlsd"}
@@ -81,7 +83,8 @@ def build_frames(image, layout, unique_id=None):
         rgb = (frame[..., :3].detach().float().cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
         if index == 0 and unique_id is not None:
             web.remember_node_image(unique_id, Image.fromarray(rgb))  # what the editor opens with
-        out.append((rgb, J.build(rgb, job)))
+        with filling(patch_fill):
+            out.append((rgb, J.build(rgb, job)))
     return out
 
 

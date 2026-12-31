@@ -82,12 +82,38 @@ class ModelJobTest(unittest.TestCase):
         self.assertEqual(plan[0].guide.kind, "skeleton")
         self.assertIsNone(built.counting(img))
 
-    def test_with_a_mask_the_rest_is_erased(self):
+    def test_with_a_mask_the_hand_and_the_rest_are_one_pass(self):
         img = self.picture()
         job = {"mask": [{"points": [[60, 150], [240, 150]], "width": 150}],
                "models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}
         built = J.build(img, job)
-        self.assertEqual([p.role for p in built.plan()], ["background", "subject"])
+        self.assertEqual([p.role for p in built.plan()], ["whole"])
+        self.assertTrue(built.erased.any())
+
+    def test_the_place_around_a_figure_has_a_strength_of_its_own(self):
+        # A whole old hand painted over left a flat blot behind the new one: the room around a drawn part had
+        # the low strength of taking a thing away, and what reached it came from the soft edge of the part.
+        img = self.picture()
+        mask = [{"points": [[60, 150], [240, 150]], "width": 150}]
+        finger = {"points": [[150, 250], [150, 120]], "width": 20}
+        for part in ({"models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}, {"bones": [finger]}):
+            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.6)
+            part["levels"] = {"behind": 0.35, "drawn": 0.8}
+            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.35)
+        copy = {"source": [[20, 20], [60, 20], [60, 60]], "from": [[20, 60], [60, 20]], "to": [[140, 170], [170, 140]]}
+        for given in ({"donors": [copy]}, {"paint": "erase"}):
+            self.assertEqual(J.build(img, dict(given, mask=mask, levels={"copy": 0.8})).plan()[0].strength, 0.3)
+
+    def test_the_skin_is_taken_from_under_the_paint_when_the_wrist_is_painted_over_too(self):
+        # Beside the paint lie the sleeve and the background: the hand came out in their color.
+        img = np.full((320, 300, 3), (60, 120, 60), np.uint8)
+        img[60:, 120:180] = (214, 160, 128)
+        img[270:, 60:240] = (200, 210, 220)
+        painted = np.zeros((320, 300), bool)
+        painted[40:272, 90:210] = True
+        out, rendered = M.draft(img, [M.Model("hand", [[150, 260], [150, 90]])], painted)
+        shown = out[rendered["silhouette"]].astype(float).mean(axis=0)
+        self.assertGreater(shown[0], shown[1] + 20, "skin, not the green around it")
 
     def test_guides_offered(self):
         self.assertEqual(G.available(models=[hand()]), ["depth", "skeleton", "outline"])
@@ -100,6 +126,27 @@ class ModelJobTest(unittest.TestCase):
         self.assertEqual(len(job["models"]), 1)
         self.assertEqual(job["models"][0]["curl"], [1.0, 0.0, 0.0])
         self.assertEqual(job["models"][0]["yaw"], 80.0)
+
+
+def tips(kind, thumb, spread):
+    """The tips across the line, from the thumb's side to the little finger's."""
+    model = M.Model(kind, [[300, 500], [300, 100]], thumb, None, spread)
+    ends = {}
+    for _a, b, _ra, _rb, part in model.parts():
+        if part.startswith("finger") or part.startswith("toe"):
+            ends[part] = b[0]
+    side = 1.0 if thumb == "left" else -1.0
+    return [side * ends[name] for name in sorted(ends)]
+
+
+class SpreadTest(unittest.TestCase):
+    def test_spread_opens_the_fingers_and_the_toes(self):
+        for kind in ("hand", "foot"):
+            for thumb in ("left", "right"):
+                closed, usual, wide = (tips(kind, thumb, spread) for spread in (0.0, 1.0, 1.8))
+                for before, after in ((closed, usual), (usual, wide)):
+                    self.assertTrue(np.all(np.diff(after) > np.diff(before)), "%s, thumb %s: every gap grows" % (kind, thumb))
+                self.assertTrue(np.all(np.diff(wide) > 0), "no finger crosses another")
 
 
 if __name__ == "__main__":
