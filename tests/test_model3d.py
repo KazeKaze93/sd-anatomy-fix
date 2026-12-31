@@ -98,10 +98,21 @@ class ModelJobTest(unittest.TestCase):
         for part in ({"models": [{"kind": "hand", "line": LINE, "pose": "fist"}]}, {"bones": [finger]},
                      {"donors": [{"source": [[20, 20], [60, 20], [60, 60]], "from": [[20, 60], [60, 20]],
                                   "to": [[140, 170], [170, 140]]}]}):
-            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.6)
+            self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.45)
             part["levels"] = {"behind": 0.35, "drawn": 0.8}
             self.assertEqual(J.build(img, dict(part, mask=mask)).plan()[0].strength, 0.35)
         self.assertEqual(J.build(img, {"mask": mask, "paint": "erase"}).plan()[0].strength, 0.3)
+
+    def test_the_skin_is_taken_from_under_the_paint_when_the_wrist_is_painted_over_too(self):
+        # Beside the paint lie the sleeve and the background: the hand came out in their color.
+        img = np.full((320, 300, 3), (60, 120, 60), np.uint8)
+        img[60:, 120:180] = (214, 160, 128)
+        img[270:, 60:240] = (200, 210, 220)
+        painted = np.zeros((320, 300), bool)
+        painted[40:272, 90:210] = True
+        out, rendered = M.draft(img, [M.Model("hand", [[150, 260], [150, 90]])], painted)
+        shown = out[rendered["silhouette"]].astype(float).mean(axis=0)
+        self.assertGreater(shown[0], shown[1] + 20, "skin, not the green around it")
 
     def test_guides_offered(self):
         self.assertEqual(G.available(models=[hand()]), ["depth", "skeleton", "outline"])

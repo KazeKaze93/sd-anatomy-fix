@@ -203,16 +203,6 @@ class SettingsTest(unittest.TestCase):
                 with open(web.SETTINGS_FILE, "w") as handle:
                     json.dump({"levels": levels}, handle)
                 self.assertEqual(web.load_settings()["levels"], dict(J.LEVELS, **kept))
-
-            class Filled(web.Host):
-                def filler(self):
-                    return lambda image, hidden: image
-
-            for host, levels, behind in ((web.Host(), {"drawn": 0.4}, 0.6), (Filled(), {"drawn": 0.4}, 0.45),
-                                         (Filled(), {"behind": 0.7}, 0.7)):
-                with open(web.SETTINGS_FILE, "w") as handle:
-                    json.dump({"levels": levels}, handle)
-                self.assertEqual(web.load_settings(web.levels_for(host))["levels"]["behind"], behind)
         finally:
             web.SETTINGS_FILE = before
 

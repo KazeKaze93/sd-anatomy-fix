@@ -367,6 +367,51 @@ class HostFillTest(unittest.TestCase):
         self.assertEqual(tuple(got[0][40, 45]), (7, 7, 7))
         self.assertNotEqual(tuple(session.built.draft[40, 45]), (7, 7, 7), "the draft shown while painting stays quick")
 
+    def test_a_host_without_one_gets_pieces_of_the_picture(self):
+        # A smooth fill over leaves or bricks is a blot, and the model made a thing of that shape out of it.
+        import time
+        from PIL import Image
+        from anatomy_fix import web
+
+        rng = np.random.default_rng(3)
+        leaves = cv2.resize(rng.integers(60, 200, (75, 75, 3), np.uint8), (300, 300), interpolation=cv2.INTER_NEAREST)
+        got = []
+
+        class Host(web.Host):
+            def can_inpaint(self):
+                return True
+
+            def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
+                got.append(image.copy())
+                return image
+
+        session = web.new_session(Image.fromarray(leaves))
+        job = {"mask": [{"points": [[120, 150], [180, 150]], "width": 80}], "paint": "erase"}
+        self.assertEqual(web.answer_run({"session": session.id, "job": job, "model": {"count": 1}}, Host())[0], 200)
+        end = time.time() + 30
+        while not session.run.done and time.time() < end:
+            time.sleep(0.01)
+        self.assertIsNone(session.run.error)
+        inside = (slice(130, 170), slice(110, 190))
+        self.assertLess(session.built.draft[inside].std(), 0.4 * leaves[inside].std(), "the quick fill is smooth")
+        self.assertGreater(got[0][inside].std(), 0.7 * leaves[inside].std(), "a run fills with what the surroundings look like")
+        outside = np.ones((300, 300), bool)
+        outside[100:200, 70:230] = False
+        self.assertTrue((got[0][outside] == leaves[outside]).all())
+
+    def test_the_patch_fill_takes_any_hole(self):
+        from anatomy_fix.patch import patch_fill
+        rgb = np.random.default_rng(1).integers(0, 255, (90, 120, 3), np.uint8)
+        for box in ((0, 90, 0, 120), (0, 30, 0, 40), (44, 46, 50, 52), (0, 90, 30, 60), (3, 87, 3, 117)):
+            hole = np.zeros((90, 120), bool)
+            hole[box[0]:box[1], box[2]:box[3]] = True
+            out = patch_fill(rgb, hole)
+            self.assertEqual((out.shape, out.dtype), (rgb.shape, rgb.dtype))
+            self.assertTrue((out[~hole] == rgb[~hole]).all())
+        self.assertTrue((patch_fill(rgb, np.zeros((90, 120), bool)) == rgb).all())
+        one = patch_fill(rgb, hole)
+        self.assertTrue((one == patch_fill(rgb, hole)).all(), "the same each time")
+
 
 if __name__ == "__main__":
     unittest.main()

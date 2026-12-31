@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "test": "node --test tests/showing.test.ts"
+    "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
