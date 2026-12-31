@@ -13,7 +13,7 @@ import gradio as gr
 import numpy as np
 from PIL import Image
 
-from modules import images, processing, script_callbacks, scripts, sd_samplers, shared
+from modules import images, processing, script_callbacks, scripts, sd_samplers, sd_samplers_common, shared
 
 _BASE = scripts.basedir()
 if _BASE not in sys.path:
@@ -32,6 +32,21 @@ from anatomy_fix import web  # noqa: E402
 # contrast.
 SOFT_TITLE = "Soft Inpainting"
 SOFT_ARGS = [True, 1.0, 0.5, 4.0, 0.0, 0.5, 2.0]
+
+
+def guide_end(p, end):
+    """The guide's end among the steps this pass runs, as Forge and reForge count it: from pure
+    noise, like ComfyUI, while an img2img pass starts further on."""
+    strength = min(float(p.denoising_strength), 0.999)
+    try:
+        unet = p.sd_model.forge_objects.unet
+        sampling = unet.get_model_object("model_sampling") if hasattr(unet, "get_model_object") else unet.model.model_sampling
+        steps, last = sd_samplers_common.setup_img2img_steps(p)
+        sigmas = [float(sigma) for sigma in p.sampler.get_sigmas(p, steps)][steps - last - 1:]
+        measure = sampling.percent_to_sigma
+    except Exception:
+        return P.guide_end(end, strength)
+    return P.guide_end(end, strength, measure, sigmas)
 
 
 class WebUIHost(web.Host):
@@ -100,6 +115,9 @@ class WebUIHost(web.Host):
             # step that hands the guide to the sampler is wrapped, so it is known whether it
             # got done.
             def before_sampling(p, *given, **kwargs):
+                for unit in given:
+                    if hasattr(unit, "guidance_end"):
+                        unit.guidance_end = guide_end(p, float(guide.end))
                 type(found).process_before_every_sampling(net, p, *given, **kwargs)
                 done.append(True)
 

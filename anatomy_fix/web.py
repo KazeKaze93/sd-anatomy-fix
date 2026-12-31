@@ -29,6 +29,7 @@ from PIL import Image, PngImagePlugin
 
 from . import job as J
 from . import passes
+from .erase import filling
 from .fan import fan
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -49,10 +50,10 @@ MODEL_DEFAULTS = {
 }
 LIMITS = {
     "steps": (4, 80), "cfg": (1.0, 15.0), "resolution": (512, 1536), "padding": (8, 256), "blur": (0, 32),
-    "count": (1, 12), "seed": (-1, 2 ** 31 - 1),
+    "count": (1, 64), "seed": (-1, 2 ** 64 - 1),
     "outline": (0.0, 6.0), "shading": (0.0, 1.0), "surface": (0.0, 1.0), "depth": (0.0, 1.0), "lash": (0.0, 0.6),
-    "drawn": (0.1, 0.9), "erased": (0.3, 1.0), "split": (0.1, 0.9), "copy": (0.1, 0.9), "edge": (0.1, 0.9),
-    "eye": (0.1, 0.9), "teeth": (0.1, 0.9), "top": (0.0, 1.0), "bottom": (0.0, 1.0), "gaps": (0, 24),
+    "drawn": (0.1, 0.9), "erased": (0.3, 1.0), "mended": (0.1, 1.0), "split": (0.1, 0.9),
+    "copy": (0.1, 0.9), "edge": (0.1, 0.9), "eye": (0.1, 0.9), "teeth": (0.1, 0.9), "top": (0.0, 1.0), "bottom": (0.0, 1.0), "gaps": (0, 24),
     "width": (1.0, 600.0), "radius": (1.0, 400.0), "cover": (0.0, 0.9), "lower": (0.0, 0.9),
     "gaze": (-1.5, 1.5), "guide_weight": (0.0, 2.0), "guide_end": (0.05, 1.0),
 }
@@ -104,8 +105,8 @@ def clean_job(given):
     """The job as the page sent it, with anything malformed left out and numbers kept in
     their limits."""
     given = given if isinstance(given, dict) else {}
-    job = {"mask": [], "bones": [], "creases": [], "donors": [], "eyes": [], "gaze": [0.0, 0.0], "mouths": [],
-           "look": {}, "levels": {}}
+    job = {"mask": [], "paint": "mend" if given.get("paint") == "mend" else "erase", "bones": [], "creases": [],
+           "donors": [], "eyes": [], "gaze": [0.0, 0.0], "mouths": [], "look": {}, "levels": {}}
     for stroke in given.get("mask") or []:
         if isinstance(stroke, dict):
             pts = _points(stroke.get("points"))
@@ -212,7 +213,10 @@ def load_settings():
     except (IOError, OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
-    job = clean_job({"look": data.get("look"), "levels": data.get("levels")})
+    levels = data.get("levels")
+    if isinstance(levels, dict) and "mended" not in levels and levels.get("erased") == 0.9:
+        levels = dict((key, value) for key, value in levels.items() if key != "erased")  # the default before 0.3.0
+    job = clean_job({"look": data.get("look"), "levels": levels})
     job["look"].pop("color", None)  # a color belongs to one picture, not to the user's habits
     model = clean_model(data.get("model"))
     for key in ("prompt", "negative"):
@@ -370,6 +374,7 @@ def session_png(session, which):
         cached = session.png.get(which)
     if cached is not None:
         return cached
+    held = (session.image, session.result, session.built)
     if which == "image":
         image = session.image
     elif which == "result":
@@ -395,7 +400,9 @@ def session_png(session, which):
         return None
     data = _png(image)
     with _lock:
-        session.png[which] = data
+        # Made anew meanwhile: these bytes are not of the picture there now.
+        if all(was is now for was, now in zip(held, (session.image, session.result, session.built))):
+            session.png[which] = data
     return data
 
 
@@ -422,7 +429,12 @@ class Host(object):
         """One masked inpaint: RGB uint8 in and out, `area` a bool mask. `guide`: a
         passes.Guide to follow with a ControlNet, or None. `model["levels"]`, when not None,
         is the strength map: repaint each pixel as strongly as it says (passes.soft_mask)."""
-        raise RuntimeError("The model pass is not available in this host.")
+        raise RuntimeError("The model pass is not available here.")
+
+    def filler(self):
+        """The host's model for removing things, as fill(rgb, hole) -> rgb: a run fills what it
+        erases with it. None: the tool's own fill."""
+        return None
 
     def samplers(self):
         return []
@@ -548,7 +560,7 @@ def answer_run(body, host):
     if not host.can_inpaint():
         return 400, {"error": "The model pass is not available here."}
     if session.run is not None and not session.run.done:
-        return 409, {"error": "A run is already going on for this image."}
+        return 409, {"error": "This image is already being processed."}
     job = clean_job(body.get("job"))
     model = clean_model(body.get("model"))
     with session.lock:
@@ -576,10 +588,14 @@ def answer_run(body, host):
 
     def work():
         try:
+            drawn, way = built, host.filler()
+            if way is not None and built.erased is not None and built.erased.any():
+                with filling(way):
+                    drawn = J.build(session.rgb, job)
             for n in range(run.count):
                 if run.stopped:
                     break
-                made = J.run(session.rgb, built, inpaint, count=1, seed=seed + n, prompt=model["prompt"],
+                made = J.run(session.rgb, drawn, inpaint, count=1, seed=(seed + n) % 2 ** 64, prompt=model["prompt"],
                              background=model["background"], negative=model["negative"])
                 with _lock:
                     run.variants = sorted(run.variants + made, key=lambda v: (v.score, v.seed))

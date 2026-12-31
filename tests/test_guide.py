@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from anatomy_fix import guide as G  # noqa: E402
 from anatomy_fix import job as J  # noqa: E402
+from anatomy_fix import passes  # noqa: E402
 from anatomy_fix import web  # noqa: E402
 from test_core import hand_bones, scene  # noqa: E402
 
@@ -97,6 +98,59 @@ class GuideJobTest(unittest.TestCase):
         self.assertEqual(cleaned["guide"]["weight"], web.LIMITS["guide_weight"][1])
         self.assertEqual(cleaned["guide"]["end"], web.LIMITS["guide_end"][0])
         self.assertNotIn("guide", web.clean_job({"guide": {"kind": "x-ray"}}))
+
+
+class GuideEndTest(unittest.TestCase):
+    """ComfyUI counts a guide's end from pure noise; a pass over a picture starts further on."""
+
+    @staticmethod
+    def measure(percent):
+        return 14.6 * (1.0 - percent) ** 3
+
+    def test_a_guide_acts_on_its_share_of_the_steps_whatever_the_strength(self):
+        for strength in (0.3, 0.5, 0.9, 1.0):
+            start = self.measure(1.0 - strength)
+            sigmas = [start * (1.0 - n / 10.0) for n in range(11)]
+            for end, steps in ((0.6, 6), (0.05, 1), (0.3, 3)):
+                off = self.measure(passes.guide_end(end, strength, self.measure, sigmas))
+                self.assertEqual(sum(1 for sigma in sigmas[:-1] if sigma >= off), steps, (strength, end))
+            self.assertEqual(passes.guide_end(1.0, strength, self.measure, sigmas), 1.0)
+
+    def test_without_the_steps_it_is_counted_from_the_strength(self):
+        self.assertAlmostEqual(passes.guide_end(0.6, 0.5), 0.8)
+        self.assertAlmostEqual(passes.guide_end(0.6, 1.0), 0.6)
+
+
+class WebUIGuideEndTest(unittest.TestCase):
+    """Forge and reForge count a guide's end from pure noise too: the script hands them the end
+    among the steps of the pass."""
+
+    def test_the_guide_lasts_its_share_of_the_pass(self):
+        import ast
+        from types import SimpleNamespace as Bag
+        from anatomy_fix import passes
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "anatomy_fix_script.py")
+        with open(path, encoding="utf-8") as file:
+            tree = ast.parse(file.read())
+        body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "guide_end"]
+        common = Bag(setup_img2img_steps=lambda p: (p.steps, int(p.denoising_strength * p.steps)))
+        names = {"P": passes, "sd_samplers_common": common}
+        exec(compile(ast.Module(body=body, type_ignores=[]), path, "exec"), names)
+
+        def measure(percent):  # noise falling faster than the steps
+            return 14.6 * (1.0 - percent) ** 2
+
+        steps = 20
+        sigmas = [14.6 * (1.0 - n / steps) ** 7 for n in range(steps + 1)]
+        unet = Bag(get_model_object=lambda name: Bag(percent_to_sigma=measure))
+        p = Bag(denoising_strength=0.5, steps=steps, sd_model=Bag(forge_objects=Bag(unet=unet)),
+                sampler=Bag(get_sigmas=lambda p, steps: sigmas))
+        ran = sigmas[steps - 10 - 1:-1]  # the steps this pass runs
+        self.assertEqual([sigma for sigma in ran if sigma > measure(0.6)], [], "handed over as it was, it never acts")
+        acts = [sigma for sigma in ran if sigma > measure(names["guide_end"](p, 0.6))]
+        self.assertEqual(len(acts), round(0.6 * len(ran)))
+        # A host that cannot say its noise: counted from the strength.
+        self.assertAlmostEqual(names["guide_end"](Bag(denoising_strength=0.5), 0.6), 0.8)
 
 
 if __name__ == "__main__":

@@ -34,8 +34,8 @@ Nothing in the core imports a host module. A host gives the server side what onl
 ## A job, from the marks to the variants
 
 1. The editor holds the marks (mask strokes, bones, creases, donors, eyes, mouths, 3D models) and the settings, and sends them as one plain JSON job.
-2. `job.build` draws the draft: it erases what the mask covers, then each tool draws its part. Every tool adds a strength map (how strongly the model may repaint each pixel) and says what it erased.
-3. `passes.plan` turns that into passes. The erased place gets a background pass first, at high strength, with a prompt that names only what lies behind it and hands, people and bare skin in the negative. The drawn parts get one subject pass at their own strength, with the guide when there is one.
+2. `job.build` draws the draft. A mask with nothing else marked is a mend (`paint: "mend"`): the picture stays as it is there and the place gets the `mended` strength. With `paint: "erase"`, or under drawn parts, what the mask covers is erased first, except the palm behind finger bones; then each tool draws its part. Every tool adds a strength map (how strongly the model may repaint each pixel) and says what it erased.
+3. `passes.plan` turns that into passes. A mend is one pass with the user's prompt and negative. An erased place gets a background pass first, at high strength, with a prompt that names only what lies behind it and hands, people and bare skin in the negative. The drawn parts get one subject pass at their own strength, with the guide when there is one; both hosts count a guide's end from pure noise, so `passes.guide_end` turns the share of this pass's steps into that measure.
 4. The host runs each pass as a masked inpaint. One pass's result is the next pass's input.
 5. `job.run` repeats this for each seed and ranks the variants: by fingertip count when there are finger bones, by the likeness of two eyes, or by the likeness of copies to their fragment. The ranking is a hint, not a judge.
 
