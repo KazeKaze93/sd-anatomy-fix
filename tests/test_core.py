@@ -316,5 +316,57 @@ class JobTest(unittest.TestCase):
         self.assertEqual(calls[1][0], "hand")
 
 
+class HostFillTest(unittest.TestCase):
+    """A host with a model for removing things fills what is erased with it, in the run alone."""
+
+    def test_only_the_hole_is_taken_from_it(self):
+        from anatomy_fix import erase as E
+        rgb = np.full((80, 80, 3), 100, np.uint8)
+        rgb[:, :30] = (220, 180, 160)  # the skin beside the hole
+        hole = np.zeros((80, 80), bool)
+        hole[30:50, 30:50] = True
+        seen = []
+
+        def way(image, hidden):
+            seen.append(hidden.copy())
+            return np.full_like(image, 7)
+
+        with E.filling(way):
+            out = E.erase(rgb, hole, 10, avoid=(220, 180, 160))
+        self.assertTrue((out[hole] == 7).all())
+        self.assertTrue((out[~hole] == rgb[~hole]).all(), "nothing beside the hole changes")
+        self.assertTrue(seen[0][40, 28], "the skin beside it is not carried on")
+        self.assertFalse(seen[0][40, 55])
+        self.assertTrue((E.erase(rgb, hole)[hole] != 7).any(), "over with the run")
+
+    def test_a_run_fills_with_it(self):
+        import time
+        from PIL import Image
+        from anatomy_fix import web
+
+        got = []
+
+        class Host(web.Host):
+            def can_inpaint(self):
+                return True
+
+            def filler(self):
+                return lambda image, hidden: np.full_like(image, 7)
+
+            def inpaint(self, image, area, prompt, negative, strength, seed, model, guide=None):
+                got.append(image.copy())
+                return image
+
+        session = web.new_session(Image.new("RGB", (96, 96), (90, 120, 160)))
+        job = {"mask": [{"points": [[40, 40], [50, 40]], "width": 20}], "paint": "erase"}
+        self.assertEqual(web.answer_run({"session": session.id, "job": job, "model": {"count": 1}}, Host())[0], 200)
+        end = time.time() + 10
+        while not session.run.done and time.time() < end:
+            time.sleep(0.01)
+        self.assertIsNone(session.run.error)
+        self.assertEqual(tuple(got[0][40, 45]), (7, 7, 7))
+        self.assertNotEqual(tuple(session.built.draft[40, 45]), (7, 7, 7), "the draft shown while painting stays quick")
+
+
 if __name__ == "__main__":
     unittest.main()
